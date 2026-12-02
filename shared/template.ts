@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   topics: [],
   locations: [],
   inactiveThresholdDays: 90,
+  sameDayWarning: true,
   feeHourly: 500,
   feeHalf: 250,
   feeThresholdMinutes: 15,

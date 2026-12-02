@@ -294,6 +294,7 @@ var SPHub = (() => {
     topics: [],
     locations: [],
     inactiveThresholdDays: 90,
+    sameDayWarning: true,
     feeHourly: 500,
     feeHalf: 250,
     feeThresholdMinutes: 15
@@ -461,23 +462,36 @@ var SPHub = (() => {
     }
     const liveAssignmentsOf = (sessionId) => repo.all("assignments").filter((a) => a.sessionId === sessionId && !a.isDeleted);
     function detectWarnings(input, selfId) {
-      var _a;
+      var _a, _b;
       const warnings = [];
       const sps = new Map(repo.all("sps").map((p) => [p.spId, p]));
       const others = repo.all("sessions").filter((s2) => s2.sessionId !== selfId && !s2.isDeleted && s2.status !== "cancelled" && s2.date === input.date);
       const s1 = toMinutes(input.checkinTime), e1 = toMinutes(input.endTime);
+      const sameDayOn = getSettings().sameDayWarning !== false;
       for (const o of others) {
         const overlap = s1 < toMinutes(o.endTime) && toMinutes(o.checkinTime) < e1;
         if (o.unit === input.unit && o.topic === input.topic && o.startTime === input.startTime)
           warnings.push({ type: "duplicate", otherSessionId: o.sessionId, message: `已有相同日期、單位、教案與開始時間的排程（${o.startTime}–${o.endTime}），可能重複登錄` });
-        if (!overlap) continue;
         const busy = liveAssignmentsOf(o.sessionId).filter((a) => a.attendance !== "cancelled" && input.spIds.includes(a.spId));
+        if (!overlap) {
+          if (sameDayOn)
+            for (const spId of new Set(busy.map((a) => a.spId))) {
+              const a = busy.find((x) => x.spId === spId);
+              warnings.push({
+                type: "same_day",
+                spId,
+                otherSessionId: o.sessionId,
+                message: `${((_a = sps.get(spId)) == null ? void 0 : _a.name) || a.spNameSnapshot} 當天另有一場：${o.checkinTime} 報到、${plannedTimeOf(a, o).start}–${plannedTimeOf(a, o).end}「${topicOf(a, o)}」（${o.unit}，${o.location}）`
+              });
+            }
+          continue;
+        }
         for (const a of busy)
           warnings.push({
             type: "conflict",
             spId: a.spId,
             otherSessionId: o.sessionId,
-            message: `${((_a = sps.get(a.spId)) == null ? void 0 : _a.name) || a.spNameSnapshot} 在 ${o.checkinTime}–${o.endTime} 已排定「${o.topic}」（${o.unit}）`
+            message: `${((_b = sps.get(a.spId)) == null ? void 0 : _b.name) || a.spNameSnapshot} 在 ${o.checkinTime}–${o.endTime} 已排定「${o.topic}」（${o.unit}）`
           });
       }
       for (const spId of input.spIds) {
@@ -1243,6 +1257,7 @@ var SPHub = (() => {
     topics: "常用教案主題",
     locations: "常用演出地點",
     inactiveThresholdDays: "長期未排演出門檻天數",
+    sameDayWarning: "同一SP同日多場提醒",
     feeHourly: "演出費（每小時）",
     feeHalf: "演出費（未滿 1 小時超過門檻加計）",
     feeThresholdMinutes: "演出費加計門檻（分鐘）"

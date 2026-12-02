@@ -144,6 +144,8 @@ export interface Settings {
   topics: string[];
   locations: string[];
   inactiveThresholdDays: number;
+  /** 同一位 SP 同一天被排到兩場以上（時間未重疊）時，儲存前跳出提醒 */
+  sameDayWarning: boolean;
   /** 演出費：每滿 1 小時金額 */
   feeHourly: number;
   /** 演出費：未滿 1 小時的部分超過門檻分鐘時加計的金額 */
@@ -239,7 +241,7 @@ export interface VerifyInput {
 }
 
 export interface Warning {
-  type: 'conflict' | 'duplicate' | 'sp_inactive';
+  type: 'conflict' | 'duplicate' | 'sp_inactive' | 'same_day';
   message: string;
   spId?: string;
   otherSessionId?: string;

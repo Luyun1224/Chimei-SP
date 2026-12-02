@@ -127,6 +127,13 @@ export default function Settings() {
               </div>
               <p className="mt-1 text-[12px] text-ink-3">每滿 1 小時計每小時金額；未滿 1 小時的部分超過門檻分鐘數，加計一次。</p>
             </div>
+            <label className="flex items-start gap-3 rounded-[14px] bg-mist/60 p-3">
+              <input type="checkbox" className="mt-1 size-4 accent-[#284A45]" checked={form.sameDayWarning !== false} onChange={(e) => setForm({ ...form, sameDayWarning: e.target.checked })} />
+              <span className="text-[14px]">
+                同一位 SP 同一天被排到兩場時提醒我
+                <span className="block text-[12px] text-ink-3">即使兩場時間沒有重疊，新增或修改排程時也會列出該 SP 當天的其他場次，並在儲存前跳出確認。（時段重疊的衝突一律會提醒）</span>
+              </span>
+            </label>
             <Field label="長期未安排演出門檻（天）"><input type="number" min={7} max={730} className="field num w-32" value={form.inactiveThresholdDays} onChange={(e) => setForm({ ...form, inactiveThresholdDays: Number(e.target.value) })} /></Field>
           </div>
         </Card>

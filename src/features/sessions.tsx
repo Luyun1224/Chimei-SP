@@ -7,7 +7,7 @@ import { addDays, diffMinutes, fmtDate, fmtDateShort, fmtDuration, toMinutes } f
 import { categoryOptions, notifyState } from '../../shared/template';
 import { topicOf } from '../../shared/stats';
 import { parseSeeking } from '../../shared/seeking';
-import { caseTimeOf, parseCaseTimes } from '../../shared/caseTimes';
+import { caseTimeOf, parseCaseTimes, plannedTimeOf } from '../../shared/caseTimes';
 import { feeLine, feeRule, fmtMoney, type FeeLine } from '../../shared/fee';
 import { API_VERSION } from '../../shared/version';
 import { useCanEdit, useData, spName } from '../lib/store';
@@ -130,6 +130,32 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
     }
     return m;
   }, [snap, d, form.date, form.checkinTime, form.endTime, editing]);
+
+  /** 同一天的其他場次（時間未重疊）已排到的 SP：spId → 該場說明；可在系統設定關閉 */
+  const sameDay = useMemo(() => {
+    const m = new Map<string, string[]>();
+    if (!snap || !form.date || snap.settings.sameDayWarning === false) return m;
+    for (const s of snap.sessions) {
+      if (s.sessionId === editing?.sessionId || s.isDeleted || s.status === 'cancelled' || s.date !== form.date) continue;
+      for (const a of d.bySession.get(s.sessionId) || []) {
+        if (a.attendance === 'cancelled' || busy.has(a.spId)) continue;
+        const pt = plannedTimeOf(a, s);
+        m.set(a.spId, [...(m.get(a.spId) || []), `${pt.start}–${pt.end}「${topicOf(a, s)}」（${s.unit}）`]);
+      }
+    }
+    return m;
+  }, [snap, d, form.date, editing, busy]);
+  /** 表單中已選、且當天另有場次的 SP */
+  const sameDaySelected = useMemo(() => {
+    const ids = [...new Set(form.cases.flatMap((c) => c.sps))].filter((x) => sameDay.has(x));
+    return ids.map((id) => ({ id, name: snap?.sps.find((p) => p.spId === id)?.name || id, items: sameDay.get(id)! }));
+  }, [form.cases, sameDay, snap]);
+  /** SP 選單上的提示：時段衝突優先，其次同日另有場次 */
+  const pickerHints = useMemo(() => {
+    const m = new Map(busy);
+    for (const [id, items] of sameDay) if (!m.has(id)) m.set(id, `同日另有 ${items.join('、')}`);
+    return m;
+  }, [busy, sameDay]);
 
   const minutes = isTime(form.startTime) && isTime(form.endTime) ? diffMinutes(form.startTime, form.endTime) : 0;
   const personTimes = form.cases.reduce((n, c) => n + c.sps.length, 0);
@@ -304,7 +330,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
                     error={errors[`case${i}.time`]}
                     onChange={(start, end) => setCase(i, { start, end })}
                   />
-                  <SpPicker sps={snap.sps} value={c.sps} onChange={(v) => setCase(i, { sps: v })} busy={busy} invalid={!!errors[`case${i}.sps`]} />
+                  <SpPicker sps={snap.sps} value={c.sps} onChange={(v) => setCase(i, { sps: v })} busy={pickerHints} invalid={!!errors[`case${i}.sps`]} />
                   <div className={cx('mt-2 flex flex-wrap items-center gap-2 rounded-[12px] px-3 py-2 text-[13px] transition', c.seeking ? 'bg-warn-50 ring-1 ring-warn/30' : 'bg-mist/50')}>
                     <label className="flex cursor-pointer items-center gap-2 text-ink-2">
                       <input type="checkbox" className="size-4 accent-[#A86E12]" checked={c.seeking > 0} onChange={(e) => setCase(i, { seeking: e.target.checked ? 1 : 0 })} />
@@ -329,6 +355,15 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
               新增教案
             </Button>
             {busy.size > 0 && <p className="mt-1 text-[12px] text-warn">⚠ 名單中標示的 SP 在此時段已有其他排程</p>}
+            {sameDaySelected.length > 0 && (
+              <div role="status" className="mt-2 rounded-[14px] bg-warn-50 px-3 py-2 text-[13px] ring-1 ring-warn/30">
+                <div className="flex items-center gap-1.5 font-semibold text-warn"><AlertTriangle className="size-4" />同一天已有其他演出</div>
+                <ul className="mt-1 space-y-0.5 text-ink">
+                  {sameDaySelected.map((x) => <li key={x.id}><b>{x.name}</b>：{x.items.join('；')}</li>)}
+                </ul>
+                <p className="mt-1 text-[12px] text-ink-3">仍可排定，儲存時會再請您確認；如不需要此提醒，可在「系統設定」關閉。</p>
+              </div>
+            )}
           </section>
 
           <Field label="備註" className="col-span-2">
@@ -357,7 +392,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
             <li key={i} className="flex gap-2 rounded-[12px] bg-warn-50 px-3 py-2 text-[14px] text-ink">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
               <span>
-                <b className="mr-1">{{ conflict: '時段衝突', duplicate: '可能重複', sp_inactive: 'SP 狀態' }[w.type]}</b>
+                <b className="mr-1">{{ conflict: '時段衝突', duplicate: '可能重複', sp_inactive: 'SP 狀態', same_day: '同日多場' }[w.type]}</b>
                 {w.message}
               </span>
             </li>

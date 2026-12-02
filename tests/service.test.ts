@@ -147,7 +147,7 @@ describe('排程中直接輸入 SP 姓名', () => {
     expect(r.assignments!.some((x) => x.spId === a.spId)).toBe(true);
     expect(r.sps!.some((p) => p.name === '郭志鴻')).toBe(true);
     // 同一天、不同教案、不同時段
-    ok(svc.dispatch('session.save', { input: { ...input([]), topic: '糖尿病衛教', checkinTime: '13:00', startTime: '13:30', endTime: '15:00', newSpNames: ['郭志鴻', '林小華'] }, requestId: 'n-2' }));
+    ok(svc.dispatch('session.save', { input: { ...input([]), topic: '糖尿病衛教', checkinTime: '13:00', startTime: '13:30', endTime: '15:00', newSpNames: ['郭志鴻', '林小華'] }, requestId: 'n-2', confirm: true }));
     expect(state.tables.sessions).toHaveLength(2);
     expect(state.tables.sps).toHaveLength(3);
     // 沒有任何 SP 時仍需提示
@@ -186,7 +186,7 @@ describe('同一場次多個教案', () => {
     ok(svc.dispatch('settings.save', { patch: { calendarId: '' } }));
     const a = addSp('甲');
     createSession([a.spId]);
-    createSession([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00', topic: '糖尿病衛教' });
+    ok(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00', topic: '糖尿病衛教' }), requestId: 'cal-2', confirm: true }));
     expect(state.tables.sessions.every((x) => x.syncStatus === 'disabled')).toBe(true);
     expect(svc.dispatch('session.resyncAll', {}).ok).toBe(false);
     ok(svc.dispatch('settings.save', { patch: { calendarId: 'primary' } }));
@@ -247,10 +247,19 @@ describe('衝突與重複偵測', () => {
     expect(r2.ok).toBe(true);
   });
 
-  it('不同時段不視為衝突；相同內容重複登錄會提醒', () => {
+  it('不同時段不視為衝突（但會提醒同日多場）；相同內容重複登錄會提醒', () => {
     const a = addSp('王小明'), b = addSp('李美華');
     createSession([a.spId]);
-    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'n1' }).ok).toBe(true);
+    const later = input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' });
+    const r1 = svc.dispatch('session.save', { input: later, requestId: 'n1' });
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      const ws = (r1.error.details as { warnings: { type: string; message: string }[] }).warnings;
+      expect(ws.map((w) => w.type)).toEqual(['same_day']);
+      expect(ws[0].message).toContain('王小明 當天另有一場');
+      expect(ws[0].message).toContain('08:30–11:30');
+    }
+    expect(svc.dispatch('session.save', { input: later, requestId: 'n1', confirm: true }).ok).toBe(true);
     const dup = svc.dispatch('session.save', { input: input([b.spId]), requestId: 'd1' });
     expect(dup.ok).toBe(false);
     if (!dup.ok) expect(JSON.stringify(dup.error.details)).toContain('duplicate');
@@ -541,5 +550,25 @@ describe('教案分段時間（同一場各教案演出時間不同）', () => {
     ok(svc.dispatch('notify.mark', { assignmentIds: [asg.assignmentId], status: 'notified' }));
     const latest = latestNotifications(state.tables.notifications).get(asg.assignmentId);
     expect(notifyState(latest, s, asg)).toBe('notified');
+  });
+});
+
+describe('同一 SP 同日多場提醒', () => {
+  it('不同 SP 同一天不提醒；關閉設定後不再提醒（時段重疊仍提醒）', () => {
+    const a = addSp('王小明'), b = addSp('李美華');
+    createSession([a.spId]);
+    expect(svc.dispatch('session.save', { input: input([b.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'sd-1' }).ok).toBe(true);
+    ok(svc.dispatch('settings.save', { patch: { sameDayWarning: false } }));
+    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '16:00', startTime: '16:00', endTime: '17:00', topic: 'X' }), requestId: 'sd-2' }).ok).toBe(true);
+    const overlap = svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '09:00', startTime: '09:00', endTime: '10:00', topic: 'Y' }), requestId: 'sd-3' });
+    expect(overlap.ok).toBe(false);
+    if (!overlap.ok) expect(JSON.stringify(overlap.error.details)).toContain('conflict');
+  });
+
+  it('已取消的場次不列入同日提醒', () => {
+    const a = addSp('王小明');
+    const s = createSession([a.spId]).sessions![0];
+    ok(svc.dispatch('session.cancel', { sessionId: s.sessionId, reason: '單位取消', expectedVersion: s.version }));
+    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'sd-4' }).ok).toBe(true);
   });
 });

@@ -83,12 +83,24 @@ export function createService({ repo, env, calendar }: Deps) {
     const sps = new Map(repo.all('sps').map((p) => [p.spId, p]));
     const others = repo.all('sessions').filter((s) => s.sessionId !== selfId && !s.isDeleted && s.status !== 'cancelled' && s.date === input.date);
     const s1 = toMinutes(input.checkinTime), e1 = toMinutes(input.endTime);
+    const sameDayOn = getSettings().sameDayWarning !== false;
     for (const o of others) {
       const overlap = s1 < toMinutes(o.endTime) && toMinutes(o.checkinTime) < e1;
       if (o.unit === input.unit && o.topic === input.topic && o.startTime === input.startTime)
         warnings.push({ type: 'duplicate', otherSessionId: o.sessionId, message: `已有相同日期、單位、教案與開始時間的排程（${o.startTime}–${o.endTime}），可能重複登錄` });
-      if (!overlap) continue;
       const busy = liveAssignmentsOf(o.sessionId).filter((a) => a.attendance !== 'cancelled' && input.spIds.includes(a.spId));
+      if (!overlap) {
+        // 時間沒重疊，但同一位 SP 當天已有另一場（可在系統設定關閉此提醒）
+        if (sameDayOn)
+          for (const spId of new Set(busy.map((a) => a.spId))) {
+            const a = busy.find((x) => x.spId === spId)!;
+            warnings.push({
+              type: 'same_day', spId, otherSessionId: o.sessionId,
+              message: `${sps.get(spId)?.name || a.spNameSnapshot} 當天另有一場：${o.checkinTime} 報到、${plannedTimeOf(a, o).start}–${plannedTimeOf(a, o).end}「${topicOf(a, o)}」（${o.unit}，${o.location}）`,
+            });
+          }
+        continue;
+      }
       for (const a of busy)
         warnings.push({
           type: 'conflict', spId: a.spId, otherSessionId: o.sessionId,
