@@ -489,3 +489,57 @@ describe('演出類型', () => {
     expect(r.sessions![0].category).toBe('院外演出');
   });
 });
+
+describe('教案分段時間（同一場各教案演出時間不同）', () => {
+  function multi(over: Record<string, unknown> = {}) {
+    const a = addSp('王小明'), b = addSp('李美華');
+    const r = ok(svc.dispatch('session.save', { requestId: 'ct-' + Math.random(), input: { ...input([]), topic: undefined, startTime: '08:30', endTime: '11:30', cases: [
+      { topic: '胸痛', spIds: [a.spId], startTime: '08:30', endTime: '09:30' },
+      { topic: '腹痛', spIds: [b.spId], startTime: '08:30', endTime: '10:30' },
+      { topic: '頭痛', spIds: [a.spId], startTime: '08:30', endTime: '11:30' },
+    ], ...over } }));
+    return { a, b, s: r.sessions![0] };
+  }
+
+  it('只記錄與整場不同的教案時段，並寫入日曆說明', () => {
+    const { s } = multi();
+    expect(s.caseTimes).toBe('胸痛 08:30-09:30；腹痛 08:30-10:30');
+    expect(cal.events[0].description).toContain('胸痛（08:30–09:30）：王小明');
+    expect(cal.events[0].description).toContain('頭痛：王小明');
+  });
+
+  it('依預定時間批次核定時，各教案以自己的時段計算分鐘數', () => {
+    const { s } = multi({ date: TODAY });
+    ok(svc.dispatch('session.verifyAllAsScheduled', { sessionId: s.sessionId }));
+    const mins = Object.fromEntries(state.tables.assignments.map((x) => [x.topic, x.approvedMinutes]));
+    expect(mins).toEqual({ 胸痛: 60, 腹痛: 120, 頭痛: 180 });
+    const chest = state.tables.assignments.find((x) => x.topic === '胸痛')!;
+    expect([chest.actualStart, chest.actualEnd]).toEqual(['08:30', '09:30']);
+  });
+
+  it('個別 LINE 通知帶入該教案的時段', () => {
+    const { s } = multi();
+    const text = renderIndividual(svc.getSettings().individualTemplate, s, '王小明', TODAY, '胸痛');
+    expect(text).toContain('08:30–09:30');
+  });
+
+  it('教案時段超出整場時間或結束早於開始時拒絕', () => {
+    const a = addSp('王小明');
+    const bad = (startTime: string, endTime: string) =>
+      svc.dispatch('session.save', { requestId: 'ct-bad-' + startTime + endTime, input: { ...input([]), topic: undefined, cases: [{ topic: 'X', spIds: [a.spId], startTime, endTime }] } });
+    expect(bad('08:00', '09:00').ok).toBe(false);
+    expect(bad('10:00', '12:00').ok).toBe(false);
+    expect(bad('10:00', '09:00').ok).toBe(false);
+    expect(bad('10:00', '').ok).toBe(false);
+  });
+
+  it('沒有分段的排程，通知指紋與原本相同（不會誤判需重新通知）', () => {
+    const a = addSp('王小明');
+    const s = createSession([a.spId]).sessions![0];
+    expect(s.caseTimes).toBe('');
+    const asg = state.tables.assignments[0];
+    ok(svc.dispatch('notify.mark', { assignmentIds: [asg.assignmentId], status: 'notified' }));
+    const latest = latestNotifications(state.tables.notifications).get(asg.assignmentId);
+    expect(notifyState(latest, s, asg)).toBe('notified');
+  });
+});

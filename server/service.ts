@@ -11,6 +11,7 @@ import { API_VERSION } from '../shared/version';
 import { DEFAULT_SETTINGS, sessionFingerprint } from '../shared/template';
 import { diffMinutes, fmtDateShort, isValidDate, toMinutes, toZonedIso } from '../shared/time';
 import { computeStats } from '../shared/stats';
+import { caseTimeOf, plannedTimeOf } from '../shared/caseTimes';
 import type { CalendarGateway, Env, Repo } from './ports';
 import type { TableName, RowTypes } from './schema';
 
@@ -111,7 +112,10 @@ export function createService({ repo, env, calendar }: Deps) {
       byTopic.set(t, [...(byTopic.get(t) || []), a.spNameSnapshot]);
     }
     const st = getSettings();
-    const caseLines = [...byTopic.entries()].map(([t, names]) => `・${t}：${names.join('、')}`);
+    const caseLines = [...byTopic.entries()].map(([t, names]) => {
+      const ct = caseTimeOf(t, s);
+      return `・${t}${ct.custom ? `（${ct.start}–${ct.end}）` : ''}：${names.join('、')}`;
+    });
     return {
       sessionId: s.sessionId,
       title: `【SP演出】${s.topic}｜${s.unit}`,
@@ -277,7 +281,7 @@ export function createService({ repo, env, calendar }: Deps) {
           approvedMinutes: null, minutesNote: '', verifyStatus: 'unverified', verifiedBy: '', verifiedAt: '', isDeleted: false,
           createdAt: now, updatedAt: now, updatedBy: actor, version: 1,
         });
-        const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking };
+        const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking, caseTimes: v.caseTimes };
         const auditCases = v.cases.map((c) => ({ topic: c.topic, sps: pairs.filter((p) => p.topic === c.topic).map((p) => spMap.get(p.spId)?.name) }));
         const initialSync = calendarOn ? 'pending' : 'disabled';
 
@@ -418,12 +422,13 @@ export function createService({ repo, env, calendar }: Deps) {
           repo.update('sessions', s);
           audit('session', sessionId, 'complete', cur, s);
         }
-        const minutes = diffMinutes(cur.startTime, cur.endTime);
         const changed: Assignment[] = [];
         for (const a of liveAssignmentsOf(sessionId)) {
           if (a.verifyStatus === 'verified' || a.attendance === 'cancelled') continue;
+          // 各教案可有自己的預定時段（分段演出）
+          const pt = plannedTimeOf(a, cur);
           const next: Assignment = {
-            ...a, attendance: 'present', actualStart: cur.startTime, actualEnd: cur.endTime, approvedMinutes: minutes,
+            ...a, attendance: 'present', actualStart: pt.start, actualEnd: pt.end, approvedMinutes: Math.max(0, diffMinutes(pt.start, pt.end)),
             verifyStatus: 'verified', verifiedBy: actor, verifiedAt: now, updatedAt: now, updatedBy: actor, version: a.version + 1,
           };
           repo.update('assignments', next);

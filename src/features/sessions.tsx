@@ -7,6 +7,7 @@ import { addDays, diffMinutes, fmtDate, fmtDateShort, fmtDuration, toMinutes } f
 import { categoryOptions, notifyState } from '../../shared/template';
 import { topicOf } from '../../shared/stats';
 import { parseSeeking } from '../../shared/seeking';
+import { caseTimeOf, parseCaseTimes } from '../../shared/caseTimes';
 import { feeLine, feeRule, fmtMoney, type FeeLine } from '../../shared/fee';
 import { API_VERSION } from '../../shared/version';
 import { useCanEdit, useData, spName } from '../lib/store';
@@ -50,10 +51,12 @@ export function SessionUIProvider({ children }: { children: ReactNode }) {
 }
 
 // ======================= 表單 =======================
-interface CaseRow { key: string; topic: string; sps: string[]; seeking: number }
+/** start／end 空白＝沿用整場演出時間；有值＝此教案自己的演出時段（分段演出） */
+interface CaseRow { key: string; topic: string; sps: string[]; seeking: number; start: string; end: string }
 interface FormState { date: string; extraDates: string[]; category: string; unit: string; checkinTime: string; startTime: string; endTime: string; location: string; note: string; cases: CaseRow[] }
 let caseSeq = 0;
-const newCase = (topic = '', sps: string[] = [], seeking = 0): CaseRow => ({ key: `c${++caseSeq}`, topic, sps, seeking });
+const newCase = (topic = '', sps: string[] = [], seeking = 0, start = '', end = ''): CaseRow => ({ key: `c${++caseSeq}`, topic, sps, seeking, start, end });
+const isTime = (x: string) => /^\d\d:\d\d$/.test(x);
 const blank = (date?: string): FormState => ({ date: date || '', extraDates: [], category: '', unit: '', checkinTime: '08:00', startTime: '08:30', endTime: '12:00', location: '', note: '', cases: [newCase()] });
 
 function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; prefill?: NewPrefill } | { kind: 'edit'; id: string } | null; onClose: () => void; onSaved: (id: string) => void }) {
@@ -86,6 +89,11 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
         if (c) c.seeking = sk.need;
         else cases.push(newCase(sk.topic, [], sk.need));
       }
+      // 教案分段時間
+      for (const ct of parseCaseTimes(src.caseTimes)) {
+        const c = cases.find((x) => x.topic === ct.topic);
+        if (c) Object.assign(c, { start: ct.start, end: ct.end });
+      }
       return { date, extraDates: [], category: src.category || '', unit: src.unit, checkinTime: src.checkinTime, startTime: src.startTime, endTime: src.endTime, location: src.location, note: src.note, cases: cases.length ? cases : [newCase(src.topic)] };
     };
     const copySrc = view.kind === 'new' && view.prefill?.copyFrom ? d.sessionMap.get(view.prefill.copyFrom) : undefined;
@@ -105,7 +113,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
   };
   const setCase = (i: number, patch: Partial<CaseRow>) => {
     setForm((f) => ({ ...f, cases: f.cases.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
-    setErrors((e) => ({ ...e, [`case${i}.topic`]: '', [`case${i}.sps`]: '', topic: '', spIds: '' }));
+    setErrors((e) => ({ ...e, [`case${i}.topic`]: '', [`case${i}.sps`]: '', [`case${i}.time`]: '', topic: '', spIds: '' }));
   };
   const addCase = () => setForm((f) => ({ ...f, cases: [...f.cases, newCase()] }));
   const removeCase = (i: number) => setForm((f) => ({ ...f, cases: f.cases.filter((_, j) => j !== i) }));
@@ -123,8 +131,13 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
     return m;
   }, [snap, d, form.date, form.checkinTime, form.endTime, editing]);
 
-  const minutes = /^\d\d:\d\d$/.test(form.startTime) && /^\d\d:\d\d$/.test(form.endTime) ? diffMinutes(form.startTime, form.endTime) : 0;
+  const minutes = isTime(form.startTime) && isTime(form.endTime) ? diffMinutes(form.startTime, form.endTime) : 0;
   const personTimes = form.cases.reduce((n, c) => n + c.sps.length, 0);
+  /** 各教案實際採用的時段（未分段者為整場時間） */
+  const caseSpan = (c: CaseRow) => (c.start || c.end ? { start: c.start, end: c.end, custom: true } : { start: form.startTime, end: form.endTime, custom: false });
+  const caseMinutes = (c: CaseRow) => { const x = caseSpan(c); return isTime(x.start) && isTime(x.end) ? Math.max(0, diffMinutes(x.start, x.end)) : 0; };
+  const anyCustom = form.cases.some((c) => c.start || c.end);
+  const personMinutes = form.cases.reduce((n, c) => n + c.sps.length * caseMinutes(c), 0);
   const seekingCount = form.cases.reduce((n, c) => n + c.seeking, 0);
 
   /** 表單 → API：'new:姓名' 轉為 newSpNames */
@@ -135,6 +148,8 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
       spIds: c.sps.filter((x) => !isNewSp(x)),
       newSpNames: c.sps.filter(isNewSp).map((x) => x.slice(NEW_SP_PREFIX.length)),
       seeking: c.seeking,
+      startTime: c.start,
+      endTime: c.end,
     })),
   });
 
@@ -216,7 +231,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
         width={640}
         footer={
           <>
-            <span className="mr-auto text-[12px] text-ink-3">{minutes > 0 && `預定演出 ${fmtDuration(minutes)} · ${form.cases.length} 個教案 · ${personTimes} 人次${seekingCount ? ` · 尋找中 ${seekingCount} 位` : ''}`}</span>
+            <span className="mr-auto text-[12px] text-ink-3">{minutes > 0 && `預定演出 ${fmtDuration(minutes)} · ${form.cases.length} 個教案 · ${personTimes} 人次${anyCustom && personTimes ? `（共 ${fmtDuration(personMinutes)}）` : ''}${seekingCount ? ` · 尋找中 ${seekingCount} 位` : ''}`}</span>
             <Button onClick={onClose}>取消</Button>
             <Button variant="primary" loading={saving} onClick={() => submit(false)} icon={<CalendarCheck2 className="size-4" />}>
               {!editing && form.extraDates.length ? `儲存 ${form.extraDates.length + 1} 個日期` : st.calendarId ? '儲存並排入日曆' : '儲存'}
@@ -255,7 +270,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
             <Field label="演出結束" required error={errors.endTime}>
               <input type="time" className={cx('field', errors.endTime && 'field-error')} value={form.endTime} onChange={(e) => set('endTime', e.target.value)} />
             </Field>
-            <p className="col-span-3 text-[12px] text-ink-3">報到時間與演出時間分開記錄；報到後準備時間不計入核定演出時數。</p>
+            <p className="col-span-3 text-[12px] text-ink-3">報到時間與演出時間分開記錄；報到後準備時間不計入核定演出時數。若各教案演出時間不同，可在下方教案中按「分段設定」。</p>
           </div>
 
           <section className="col-span-2">
@@ -280,6 +295,15 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
                     )}
                   </div>
                   {errors[`case${i}.topic`] && <p className="mb-1 text-[12px] text-danger">{errors[`case${i}.topic`]}</p>}
+                  <CaseTimeRow
+                    index={i}
+                    row={c}
+                    sessionStart={form.startTime}
+                    sessionEnd={form.endTime}
+                    minutes={caseMinutes(c)}
+                    error={errors[`case${i}.time`]}
+                    onChange={(start, end) => setCase(i, { start, end })}
+                  />
                   <SpPicker sps={snap.sps} value={c.sps} onChange={(v) => setCase(i, { sps: v })} busy={busy} invalid={!!errors[`case${i}.sps`]} />
                   <div className={cx('mt-2 flex flex-wrap items-center gap-2 rounded-[12px] px-3 py-2 text-[13px] transition', c.seeking ? 'bg-warn-50 ring-1 ring-warn/30' : 'bg-mist/50')}>
                     <label className="flex cursor-pointer items-center gap-2 text-ink-2">
@@ -456,7 +480,16 @@ function SessionDetailDrawer({ id, onClose, onEdit, onCopy }: { id: string | nul
             <div className="space-y-3">
               {groupByTopic(list, s).map(([topic, items]) => (
                 <div key={topic} className="overflow-hidden rounded-[16px] border border-line bg-white">
-                  <div className="flex items-center justify-between bg-mist/60 px-4 py-2 text-[13px]"><b className="text-ink">{topic}</b><span className="text-ink-3">{items.length} 位</span></div>
+                  <div className="flex items-center justify-between gap-2 bg-mist/60 px-4 py-2 text-[13px]">
+                    <b className="text-ink">{topic}</b>
+                    <span className="ml-auto text-ink-3">
+                      {(() => {
+                        const ct = caseTimeOf(topic, s);
+                        return ct.custom ? <span className="num mr-2 rounded-full bg-gold-50 px-2 py-0.5 text-gold-600 ring-1 ring-gold/30"><Clock className="mr-0.5 inline size-3" />{ct.start}–{ct.end}（{fmtDuration(diffMinutes(ct.start, ct.end))}）</span> : null;
+                      })()}
+                      {items.length} 位
+                    </span>
+                  </div>
                   <ul className="divide-y divide-line">
                     {items.map((a) => (
                       <li key={a.assignmentId} className="flex flex-wrap items-center gap-2 px-4 py-3">
@@ -672,7 +705,10 @@ export function personalCalendarLink(s: Session, cases: [string, string[]][]): s
   const t = (x: string) => x.replace(':', '') + '00';
   const details = [
     `報到時間：${s.checkinTime}`, `演出時間：${s.startTime}–${s.endTime}`, `申請單位：${s.unit}`,
-    ...cases.map(([topic, names]) => `${topic}：${names.join('、')}`), s.note ? `備註：${s.note}` : '',
+    ...cases.map(([topic, names]) => {
+      const ct = caseTimeOf(topic, s);
+      return `${topic}${ct.custom ? `（${ct.start}–${ct.end}）` : ''}：${names.join('、')}`;
+    }), s.note ? `備註：${s.note}` : '',
   ].filter(Boolean).join('\n');
   const q = new URLSearchParams({ action: 'TEMPLATE', text: `【SP演出】${s.topic}｜${s.unit}`, dates: `${d}T${t(s.startTime)}/${d}T${t(s.endTime)}`, ctz: 'Asia/Taipei', details, location: s.location });
   return 'https://calendar.google.com/calendar/render?' + q.toString();
@@ -716,4 +752,37 @@ function CalendarPanel({ s, busy, onSync, onSettings, calendarConfigured }: { s:
 
 export function sessionLabel(s: Session) {
   return `${s.startTime}–${s.endTime} ${s.topic}`;
+}
+
+/** 教案演出時段：預設沿用整場時間；按「分段設定」可為此教案設定不同的開始／結束時間 */
+function CaseTimeRow({ index, row, sessionStart, sessionEnd, minutes, error, onChange }: {
+  index: number; row: CaseRow; sessionStart: string; sessionEnd: string; minutes: number; error?: string; onChange: (start: string, end: string) => void;
+}) {
+  const custom = !!(row.start || row.end);
+  return (
+    <div className={cx('mb-2 rounded-[12px] px-3 py-2 text-[13px] transition', custom ? 'bg-gold-50/70 ring-1 ring-gold/30' : 'bg-mist/50', error && 'ring-1 ring-danger/50')}>
+      {!custom ? (
+        <div className="flex flex-wrap items-center gap-2 text-ink-2">
+          <Clock className="size-3.5 text-ink-3" />
+          <span>演出時段：同整場<span className="num ml-1 text-ink">{sessionStart}–{sessionEnd}</span>{minutes > 0 && <span className="ml-1 text-ink-3">（{fmtDuration(minutes)}）</span>}</span>
+          <button type="button" className="ml-auto rounded-full px-2.5 py-1 text-[12px] font-medium text-pine ring-1 ring-pine/30 hover:bg-white" onClick={() => onChange(sessionStart, sessionEnd)} aria-label={`第 ${index + 1} 個教案分段設定時間`}>
+            分段設定
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 text-ink-2">
+          <Clock className="size-3.5 text-gold-600" />
+          <span className="font-medium text-ink">此教案演出</span>
+          <input type="time" aria-label={`第 ${index + 1} 個教案演出開始`} className={cx('field !h-9 !w-[130px]', error && 'field-error')} value={row.start} onChange={(e) => onChange(e.target.value, row.end)} />
+          <span>–</span>
+          <input type="time" aria-label={`第 ${index + 1} 個教案演出結束`} className={cx('field !h-9 !w-[130px]', error && 'field-error')} value={row.end} onChange={(e) => onChange(row.start, e.target.value)} />
+          {minutes > 0 && <span className="num text-ink">{fmtDuration(minutes)}</span>}
+          <button type="button" className="ml-auto rounded-full px-2.5 py-1 text-[12px] text-ink-3 hover:bg-white hover:text-ink" onClick={() => onChange('', '')}>
+            恢復同整場
+          </button>
+        </div>
+      )}
+      {error ? <p role="alert" className="mt-1 text-[12px] text-danger">{error}</p> : custom && <p className="mt-1 text-[12px] text-ink-3">需在整場演出時間 {sessionStart}–{sessionEnd} 之內；核定、演出費與 LINE 提醒會依此時段計算</p>}
+    </div>
+  );
 }

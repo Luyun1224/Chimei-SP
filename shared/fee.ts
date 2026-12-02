@@ -7,6 +7,7 @@
 import type { Assignment, Session, Settings } from './types';
 import { diffMinutes } from './time';
 import { isCountable, topicOf } from './stats';
+import { plannedTimeOf } from './caseTimes';
 
 export interface FeeRule {
   hourly: number;
@@ -63,7 +64,8 @@ export function feeLine(a: Assignment, s: Session | undefined, spName: string, r
   const verified = isCountable(a, s);
   if (a.verifyStatus === 'verified' && !verified) return null;
   if (mode === 'final' && !verified) return null;
-  const planned = Math.max(0, diffMinutes(s.startTime, s.endTime));
+  const pt = plannedTimeOf(a, s);
+  const planned = Math.max(0, diffMinutes(pt.start, pt.end));
   const useActual = mode === 'final' || (mode === 'auto' && verified);
   const minutes = useActual ? (a.approvedMinutes as number) : planned;
   return {
@@ -75,8 +77,8 @@ export function feeLine(a: Assignment, s: Session | undefined, spName: string, r
     unit: s.unit,
     topic: topicOf(a, s),
     location: s.location,
-    start: useActual && a.actualStart ? a.actualStart : s.startTime,
-    end: useActual && a.actualEnd ? a.actualEnd : s.endTime,
+    start: useActual && a.actualStart ? a.actualStart : pt.start,
+    end: useActual && a.actualEnd ? a.actualEnd : pt.end,
     minutes,
     plannedMinutes: planned,
     plannedFee: feeFor(planned, rule),

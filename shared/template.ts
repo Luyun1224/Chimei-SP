@@ -1,5 +1,6 @@
 import type { Assignment, NotificationEntry, Session, Settings } from './types';
 import { addDays, fmtDate, fmtDateShort, weekdayLabel } from './time';
+import { caseTimeOf, plannedTimeOf } from './caseTimes';
 
 /** 預設演出類型；「其他」固定保留，可在系統設定新增類型 */
 export const OTHER_CATEGORY = '其他';
@@ -62,6 +63,8 @@ function fill(tpl: string, map: Record<string, string>): string {
 }
 
 export function renderIndividual(tpl: string, s: Session, spName: string, today: string, topic?: string): string {
+  // 分段演出：個別通知帶入該 SP 所演教案自己的時段
+  const pt = caseTimeOf(topic || s.topic, s);
   return fill(tpl, {
     '{SP姓名}': spName,
     '{相對日}': relativeDay(s.date, today),
@@ -69,8 +72,8 @@ export function renderIndividual(tpl: string, s: Session, spName: string, today:
     '{星期}': weekdayLabel(s.date),
     '{地點}': s.location || '（未填）',
     '{報到時間}': s.checkinTime,
-    '{開始時間}': s.startTime,
-    '{結束時間}': s.endTime,
+    '{開始時間}': pt.start,
+    '{結束時間}': pt.end,
     '{教案名稱}': topic || s.topic,
     '{申請單位}': s.unit,
     '{備註}': s.note || '',
@@ -84,13 +87,18 @@ export function renderSummary(
 ): string {
   const list = items
     .map(({ session: s, spNames, cases }, i) => {
-      const multi = cases && cases.length > 1;
+      const multi = cases && (cases.length > 1 || (cases.length === 1 && caseTimeOf(cases[0].topic, s).custom));
       return [
         `${i + 1}. ${s.startTime}–${s.endTime}｜${s.topic}`,
         `   單位：${s.unit}`,
         `   地點：${s.location}`,
         `   報到：${s.checkinTime}`,
-        ...(multi ? cases!.map((c) => `   ${c.topic}：${c.spNames.join('、')}`) : [`   SP：${spNames.join('、')}`]),
+        ...(multi
+          ? cases!.map((c) => {
+              const ct = caseTimeOf(c.topic, s);
+              return `   ${c.topic}${ct.custom ? `（${ct.start}–${ct.end}）` : ''}：${c.spNames.join('、')}`;
+            })
+          : [`   SP：${spNames.join('、')}`]),
         s.note ? `   備註：${s.note}` : '',
       ]
         .filter(Boolean)
@@ -107,7 +115,9 @@ export function renderSummary(
 
 /** 排程內容指紋：影響 SP 行程的欄位變動時改變 */
 export function sessionFingerprint(s: Session, a?: Assignment): string {
-  const src = [s.date, s.checkinTime, s.startTime, s.endTime, s.location, a?.topic || s.topic, s.status, s.isDeleted ? 'D' : '', a?.attendance === 'cancelled' || a?.isDeleted ? 'X' : ''].join('|');
+  // 有分段時間的 SP 以自己的時段計算；沒有分段者維持原指紋，避免既有「已通知」被誤判為需重新通知
+  const pt = a ? plannedTimeOf(a, s) : null;
+  const src = [s.date, s.checkinTime, s.startTime, s.endTime, s.location, a?.topic || s.topic, s.status, s.isDeleted ? 'D' : '', a?.attendance === 'cancelled' || a?.isDeleted ? 'X' : ''].join('|') + (pt?.custom ? `|${pt.start}-${pt.end}` : '');
   let h = 5381;
   for (let i = 0; i < src.length; i++) h = ((h << 5) + h + src.charCodeAt(i)) >>> 0;
   return h.toString(16);
