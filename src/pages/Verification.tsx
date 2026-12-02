@@ -4,6 +4,7 @@ import { CheckCheck, ClipboardCheck, Search, ShieldCheck, Undo2 } from 'lucide-r
 import type { Assignment, Attendance, Session } from '../../shared/types';
 import { needsVerification, topicOf } from '../../shared/stats';
 import { diffMinutes, fmtDate, fmtDuration, isValidTime } from '../../shared/time';
+import { hasCaseTimes, plannedMinutesOf, plannedTimeOf } from '../../shared/caseTimes';
 import { useSnap, spName } from '../lib/store';
 import { navigate, type Route } from '../lib/router';
 import { useSessionUI } from '../features/sessions';
@@ -98,7 +99,7 @@ function SessionVerifyCard({ s, highlight }: { s: Session; highlight: boolean })
         <div>
           <div className="eyebrow normal-case tracking-[0.08em]">{fmtDate(s.date)} · {s.unit}</div>
           <button className="mt-1 text-left text-[18px] font-semibold text-ink hover:text-pine" onClick={() => ui.openDetail(s.sessionId)}>{s.topic}</button>
-          <div className="num mt-1 text-[13px] text-ink-2">報到 {s.checkinTime}｜預定演出 {s.startTime}–{s.endTime}（{fmtDuration(diffMinutes(s.startTime, s.endTime))}）· {s.location}</div>
+          <div className="num mt-1 text-[13px] text-ink-2">報到 {s.checkinTime}｜預定演出 {s.startTime}–{s.endTime}（{fmtDuration(diffMinutes(s.startTime, s.endTime))}）{hasCaseTimes(s) && <span className="text-gold-600">（各教案分段）</span>}· {s.location}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SessionBadge status={s.status} />
@@ -111,7 +112,7 @@ function SessionVerifyCard({ s, highlight }: { s: Session; highlight: boolean })
           <span className="mr-auto text-[14px] text-ink">此演出尚未確認完成。</span>
           <Button size="sm" loading={busy === 'complete'} icon={<CheckCheck className="size-3.5" />} onClick={() => run('complete', () => mutate('session.complete', { sessionId: s.sessionId, expectedVersion: s.version }), '已確認完成，請逐一核定時數')}>確認已完成</Button>
           <Button size="sm" variant="primary" loading={busy === 'all'} icon={<ShieldCheck className="size-3.5" />} onClick={async () => {
-            const r = await confirm({ title: '依預定時間全數核定？', body: `將確認演出完成，並將 ${list.filter((a) => a.attendance !== 'cancelled').length} 位 SP 核定為「已出席」，各 ${fmtDuration(diffMinutes(s.startTime, s.endTime))}。如有缺席或時間不同，請改為逐一核定。`, confirmLabel: '全數核定' });
+            const r = await confirm({ title: '依預定時間全數核定？', body: `將確認演出完成，並將 ${list.filter((a) => a.attendance !== 'cancelled').length} 位 SP 核定為「已出席」，${hasCaseTimes(s) ? `依各教案預定時段計算（${[...new Set(list.filter((a) => a.attendance !== 'cancelled').map((a) => `${topicOf(a, s)} ${fmtDuration(plannedMinutesOf(a, s))}`))].join('、')}）` : `各 ${fmtDuration(diffMinutes(s.startTime, s.endTime))}`}。如有缺席或時間不同，請改為逐一核定。`, confirmLabel: '全數核定' });
             if (r.ok) run('all', () => mutate('session.verifyAllAsScheduled', { sessionId: s.sessionId }), '已完成核定');
           }}>全員依預定時間核定</Button>
         </div>
@@ -141,8 +142,9 @@ function AssignmentRow({ a, s }: { a: Assignment; s: Session }) {
   const isVerified = a.verifyStatus === 'verified';
   const [editing, setEditing] = useState(!isVerified);
   const [att, setAtt] = useState<Attendance>(a.attendance === 'pending' ? 'present' : a.attendance);
-  const [start, setStart] = useState(a.actualStart || s.startTime);
-  const [end, setEnd] = useState(a.actualEnd || s.endTime);
+  const planned = plannedTimeOf(a, s);
+  const [start, setStart] = useState(a.actualStart || planned.start);
+  const [end, setEnd] = useState(a.actualEnd || planned.end);
   const auto = isValidTime(start) && isValidTime(end) ? Math.max(0, diffMinutes(start, end)) : 0;
   const [minutes, setMinutes] = useState<string>(a.approvedMinutes != null && isVerified ? String(a.approvedMinutes) : String(auto));
   const [touchedMin, setTouchedMin] = useState(false);
@@ -195,7 +197,7 @@ function AssignmentRow({ a, s }: { a: Assignment; s: Session }) {
     <motion.div layout className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <button className="text-[15px] font-semibold text-pine hover:underline" onClick={() => navigate(`/sps/${a.spId}`)}>{spName(d, a)}</button>
-        <span className="text-[13px] text-ink-2">· {topicOf(a, s)}</span>
+        <span className="text-[13px] text-ink-2">· {topicOf(a, s)}{planned.custom && <span className="num text-ink-3">（預定 {planned.start}–{planned.end}）</span>}</span>
         {isVerified ? (
           <>
             <Badge tone={ATTENDANCE[a.attendance].tone}>{ATTENDANCE[a.attendance].label}</Badge>

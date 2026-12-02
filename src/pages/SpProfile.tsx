@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, Download, Pencil } from 'lucide-react';
 import { computeCertHours, computeProfile, isCountable, topicOf } from '../../shared/stats';
 import { CERT_REQUIRED_MINUTES, ageOf, seniorityOf } from '../../shared/validate';
 import { fmtDate, fmtDuration, fmtHours, yearOf } from '../../shared/time';
+import { plannedTimeOf } from '../../shared/caseTimes';
 import { useSnap } from '../lib/store';
 import { navigate, type Route } from '../lib/router';
 import { download, toCsv } from '../lib/csv';
@@ -45,7 +46,7 @@ export default function SpProfile({ route }: { route: Route }) {
       toCsv(
         ['SP_ID', '姓名', '演出日期', '申請單位', '教案主題', '演出地點', '報到時間', '預定演出', '排程狀態', '出席狀態', '實際開始', '實際結束', '核定分鐘', '核定時數', '核定狀態', '核定人員', '核定時間', '時數備註', '計入實績'],
         records.map(({ a, s }) => [
-          sp.spId, sp.name, s.date, s.unit, topicOf(a, s), s.location, s.checkinTime, `${s.startTime}-${s.endTime}`, s.status, ATTENDANCE[a.attendance].label,
+          sp.spId, sp.name, s.date, s.unit, topicOf(a, s), s.location, s.checkinTime, `${plannedTimeOf(a, s).start}-${plannedTimeOf(a, s).end}`, s.status, ATTENDANCE[a.attendance].label,
           a.actualStart, a.actualEnd, a.approvedMinutes ?? '', a.approvedMinutes != null ? (a.approvedMinutes / 60).toFixed(2) : '', a.verifyStatus === 'verified' ? '已核定' : '未核定', a.verifiedBy, a.verifiedAt, a.minutesNote, isCountable(a, s) ? '是' : '否',
         ]),
       ),
@@ -138,7 +139,7 @@ export default function SpProfile({ route }: { route: Route }) {
                   {isOpen && (
                     <dl className="grid grid-cols-2 gap-x-6 gap-y-2 bg-cream/60 px-5 py-4 text-[13px] sm:grid-cols-4">
                       <Fragment><dt className="text-ink-3">報到時間</dt><dd>{s.checkinTime}</dd></Fragment>
-                      <Fragment><dt className="text-ink-3">預定演出</dt><dd>{s.startTime}–{s.endTime}</dd></Fragment>
+                      <Fragment><dt className="text-ink-3">預定演出</dt><dd>{plannedTimeOf(a, s).start}–{plannedTimeOf(a, s).end}</dd></Fragment>
                       <Fragment><dt className="text-ink-3">實際演出</dt><dd>{a.actualStart ? `${a.actualStart}–${a.actualEnd}` : '—'}</dd></Fragment>
                       <Fragment><dt className="text-ink-3">核定分鐘</dt><dd>{a.approvedMinutes ?? '—'}</dd></Fragment>
                       <Fragment><dt className="text-ink-3">演出地點</dt><dd>{s.location}</dd></Fragment>

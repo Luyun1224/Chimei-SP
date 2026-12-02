@@ -84,6 +84,23 @@ var SPHub = (() => {
     return list.filter((x) => x.topic && x.need > 0).map((x) => `${x.topic}×${x.need}`).join("、");
   }
 
+  // shared/caseTimes.ts
+  var SEP = "；";
+  var ITEM_RE = /^(.*\S)\s+(\d{2}:\d{2})\s*[-–~～]\s*(\d{2}:\d{2})$/;
+  function parseCaseTimes(text) {
+    return String(text || "").split(SEP).map((x) => x.trim()).filter(Boolean).map((x) => ITEM_RE.exec(x)).filter((m) => !!m).map((m) => ({ topic: m[1].trim(), start: m[2], end: m[3] }));
+  }
+  function formatCaseTimes(list) {
+    return list.filter((x) => x.topic && x.start && x.end).map((x) => `${x.topic} ${x.start}-${x.end}`).join(SEP);
+  }
+  function caseTimeOf(topic, s2) {
+    const hit = parseCaseTimes(s2.caseTimes).find((x) => x.topic === topic);
+    return hit ? { start: hit.start, end: hit.end, custom: true } : { start: s2.startTime, end: s2.endTime, custom: false };
+  }
+  function plannedTimeOf(a, s2) {
+    return caseTimeOf(a.topic || s2.topic, s2);
+  }
+
   // shared/validate.ts
   var AppError = class extends Error {
     constructor(code, message, details) {
@@ -157,7 +174,9 @@ var SPHub = (() => {
       topic: clean(c.topic, MAX.text),
       spIds: uniq((Array.isArray(c.spIds) ? c.spIds : []).map((x) => clean(x, 40)).filter(Boolean)),
       newSpNames: uniq((Array.isArray(c.newSpNames) ? c.newSpNames : []).map((x) => clean(x, MAX.name)).filter(Boolean)),
-      seeking: Math.max(0, Math.min(50, Math.floor(Number(c.seeking) || 0)))
+      seeking: Math.max(0, Math.min(50, Math.floor(Number(c.seeking) || 0))),
+      startTime: clean(c.startTime, 5),
+      endTime: clean(c.endTime, 5)
     }));
     const v = {
       date: clean(raw.date, 10),
@@ -171,7 +190,8 @@ var SPHub = (() => {
       note: clean(raw.note, MAX.note),
       cases,
       spIds: uniq(cases.flatMap((c) => c.spIds)),
-      seeking: formatSeeking(cases.map((c) => ({ topic: c.topic, need: c.seeking })))
+      seeking: formatSeeking(cases.map((c) => ({ topic: c.topic, need: c.seeking }))),
+      caseTimes: ""
     };
     const e = {};
     if (!isValidDate(v.date)) e.date = "請選擇正確的演出日期";
@@ -191,7 +211,21 @@ var SPHub = (() => {
       seen.add(c.topic);
       if (!c.spIds.length && !c.newSpNames.length && !c.seeking) e[`case${i}.sps`] = "請選擇或輸入 SP，或勾選「SP 尋找中」";
       if (c.spIds.length + c.newSpNames.length > 50) e[`case${i}.sps`] = "單一教案 SP 人數過多";
+      if (c.startTime || c.endTime) {
+        const k = `case${i}.time`;
+        if (!isValidTime(c.startTime) || !isValidTime(c.endTime)) e[k] = "請完整輸入此教案的演出開始與結束時間";
+        else if (diffMinutes(c.startTime, c.endTime) <= 0) e[k] = "教案演出結束時間必須晚於開始時間";
+        else if (!e.startTime && !e.endTime && (diffMinutes(v.startTime, c.startTime) < 0 || diffMinutes(c.endTime, v.endTime) < 0))
+          e[k] = `教案時間需在整場演出時間 ${v.startTime}–${v.endTime} 之內`;
+      }
     });
+    for (const c of cases) {
+      if (c.startTime === v.startTime && c.endTime === v.endTime) {
+        c.startTime = "";
+        c.endTime = "";
+      }
+    }
+    v.caseTimes = formatCaseTimes(cases.filter((c) => c.topic && c.startTime && c.endTime).map((c) => ({ topic: c.topic, start: c.startTime, end: c.endTime })));
     if (e["case0.topic"] && cases.length === 1) e.topic = e["case0.topic"];
     if (e["case0.sps"] && cases.length === 1) e.spIds = e["case0.sps"];
     fail(e);
@@ -260,12 +294,14 @@ var SPHub = (() => {
     topics: [],
     locations: [],
     inactiveThresholdDays: 90,
+    sameDayWarning: true,
     feeHourly: 500,
     feeHalf: 250,
     feeThresholdMinutes: 15
   };
   function sessionFingerprint(s2, a) {
-    const src = [s2.date, s2.checkinTime, s2.startTime, s2.endTime, s2.location, (a == null ? void 0 : a.topic) || s2.topic, s2.status, s2.isDeleted ? "D" : "", (a == null ? void 0 : a.attendance) === "cancelled" || (a == null ? void 0 : a.isDeleted) ? "X" : ""].join("|");
+    const pt = a ? plannedTimeOf(a, s2) : null;
+    const src = [s2.date, s2.checkinTime, s2.startTime, s2.endTime, s2.location, (a == null ? void 0 : a.topic) || s2.topic, s2.status, s2.isDeleted ? "D" : "", (a == null ? void 0 : a.attendance) === "cancelled" || (a == null ? void 0 : a.isDeleted) ? "X" : ""].join("|") + ((pt == null ? void 0 : pt.custom) ? `|${pt.start}-${pt.end}` : "");
     let h = 5381;
     for (let i = 0; i < src.length; i++) h = (h << 5) + h + src.charCodeAt(i) >>> 0;
     return h.toString(16);
@@ -376,7 +412,7 @@ var SPHub = (() => {
   }
 
   // shared/version.ts
-  var API_VERSION = 7;
+  var API_VERSION = 8;
 
   // server/service.ts
   var AUDIT_MAX = 45e3;
@@ -426,23 +462,36 @@ var SPHub = (() => {
     }
     const liveAssignmentsOf = (sessionId) => repo.all("assignments").filter((a) => a.sessionId === sessionId && !a.isDeleted);
     function detectWarnings(input, selfId) {
-      var _a;
+      var _a, _b;
       const warnings = [];
       const sps = new Map(repo.all("sps").map((p) => [p.spId, p]));
       const others = repo.all("sessions").filter((s2) => s2.sessionId !== selfId && !s2.isDeleted && s2.status !== "cancelled" && s2.date === input.date);
       const s1 = toMinutes(input.checkinTime), e1 = toMinutes(input.endTime);
+      const sameDayOn = getSettings().sameDayWarning !== false;
       for (const o of others) {
         const overlap = s1 < toMinutes(o.endTime) && toMinutes(o.checkinTime) < e1;
         if (o.unit === input.unit && o.topic === input.topic && o.startTime === input.startTime)
           warnings.push({ type: "duplicate", otherSessionId: o.sessionId, message: `已有相同日期、單位、教案與開始時間的排程（${o.startTime}–${o.endTime}），可能重複登錄` });
-        if (!overlap) continue;
         const busy = liveAssignmentsOf(o.sessionId).filter((a) => a.attendance !== "cancelled" && input.spIds.includes(a.spId));
+        if (!overlap) {
+          if (sameDayOn)
+            for (const spId of new Set(busy.map((a) => a.spId))) {
+              const a = busy.find((x) => x.spId === spId);
+              warnings.push({
+                type: "same_day",
+                spId,
+                otherSessionId: o.sessionId,
+                message: `${((_a = sps.get(spId)) == null ? void 0 : _a.name) || a.spNameSnapshot} 當天另有一場：${o.checkinTime} 報到、${plannedTimeOf(a, o).start}–${plannedTimeOf(a, o).end}「${topicOf(a, o)}」（${o.unit}，${o.location}）`
+              });
+            }
+          continue;
+        }
         for (const a of busy)
           warnings.push({
             type: "conflict",
             spId: a.spId,
             otherSessionId: o.sessionId,
-            message: `${((_a = sps.get(a.spId)) == null ? void 0 : _a.name) || a.spNameSnapshot} 在 ${o.checkinTime}–${o.endTime} 已排定「${o.topic}」（${o.unit}）`
+            message: `${((_b = sps.get(a.spId)) == null ? void 0 : _b.name) || a.spNameSnapshot} 在 ${o.checkinTime}–${o.endTime} 已排定「${o.topic}」（${o.unit}）`
           });
       }
       for (const spId of input.spIds) {
@@ -460,7 +509,10 @@ var SPHub = (() => {
         byTopic.set(t, [...byTopic.get(t) || [], a.spNameSnapshot]);
       }
       const st = getSettings();
-      const caseLines = [...byTopic.entries()].map(([t, names]) => `・${t}：${names.join("、")}`);
+      const caseLines = [...byTopic.entries()].map(([t, names]) => {
+        const ct = caseTimeOf(t, s2);
+        return `・${t}${ct.custom ? `（${ct.start}–${ct.end}）` : ""}：${names.join("、")}`;
+      });
       return {
         sessionId: s2.sessionId,
         title: `【SP演出】${s2.topic}｜${s2.unit}`,
@@ -646,7 +698,7 @@ var SPHub = (() => {
             updatedBy: actor,
             version: 1
           });
-          const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking };
+          const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking, caseTimes: v.caseTimes };
           const auditCases = v.cases.map((c) => ({ topic: c.topic, sps: pairs.filter((p) => p.topic === c.topic).map((p) => {
             var _a;
             return (_a = spMap.get(p.spId)) == null ? void 0 : _a.name;
@@ -791,16 +843,16 @@ var SPHub = (() => {
           repo.update("sessions", s2);
           audit("session", sessionId, "complete", cur, s2);
         }
-        const minutes = diffMinutes(cur.startTime, cur.endTime);
         const changed = [];
         for (const a of liveAssignmentsOf(sessionId)) {
           if (a.verifyStatus === "verified" || a.attendance === "cancelled") continue;
+          const pt = plannedTimeOf(a, cur);
           const next = {
             ...a,
             attendance: "present",
-            actualStart: cur.startTime,
-            actualEnd: cur.endTime,
-            approvedMinutes: minutes,
+            actualStart: pt.start,
+            actualEnd: pt.end,
+            approvedMinutes: Math.max(0, diffMinutes(pt.start, pt.end)),
             verifyStatus: "verified",
             verifiedBy: actor,
             verifiedAt: now,
@@ -1116,6 +1168,7 @@ var SPHub = (() => {
         s("note", "備註"),
         s("seeking", "SP尋找中"),
         s("category", "演出類型"),
+        s("caseTimes", "教案時段"),
         s("status", "排程狀態", ENUMS.sessionStatus),
         s("cancelReason", "取消原因"),
         s("calendarEventId", "日曆事件ID"),
@@ -1204,6 +1257,7 @@ var SPHub = (() => {
     topics: "常用教案主題",
     locations: "常用演出地點",
     inactiveThresholdDays: "長期未排演出門檻天數",
+    sameDayWarning: "同一SP同日多場提醒",
     feeHourly: "演出費（每小時）",
     feeHalf: "演出費（未滿 1 小時超過門檻加計）",
     feeThresholdMinutes: "演出費加計門檻（分鐘）"

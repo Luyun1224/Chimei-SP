@@ -66,6 +66,8 @@ export interface Session {
   deleteReason: string;
   /** 尚在尋找中的 SP：「教案×還缺人數」，以「、」分隔；空白表示 SP 已全部排定 */
   seeking?: string;
+  /** 教案分段時間：與整場時間不同的教案「教案 HH:mm-HH:mm」，以「；」分隔；空白表示所有教案沿用整場時間 */
+  caseTimes?: string;
   requestId: string;
   createdAt: string;
   createdBy: string;
@@ -142,6 +144,8 @@ export interface Settings {
   topics: string[];
   locations: string[];
   inactiveThresholdDays: number;
+  /** 同一位 SP 同一天被排到兩場以上（時間未重疊）時，儲存前跳出提醒 */
+  sameDayWarning: boolean;
   /** 演出費：每滿 1 小時金額 */
   feeHourly: number;
   /** 演出費：未滿 1 小時的部分超過門檻分鐘時加計的金額 */
@@ -199,6 +203,9 @@ export interface CaseInput {
   newSpNames?: string[];
   /** 此教案還需要、仍在尋找中的 SP 人數 */
   seeking?: number;
+  /** 此教案自己的演出時段；空白表示沿用整場的演出開始／結束時間 */
+  startTime?: string;
+  endTime?: string;
 }
 
 export interface SessionInput {
@@ -234,7 +241,7 @@ export interface VerifyInput {
 }
 
 export interface Warning {
-  type: 'conflict' | 'duplicate' | 'sp_inactive';
+  type: 'conflict' | 'duplicate' | 'sp_inactive' | 'same_day';
   message: string;
   spId?: string;
   otherSessionId?: string;

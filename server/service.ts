@@ -11,6 +11,7 @@ import { API_VERSION } from '../shared/version';
 import { DEFAULT_SETTINGS, sessionFingerprint } from '../shared/template';
 import { diffMinutes, fmtDateShort, isValidDate, toMinutes, toZonedIso } from '../shared/time';
 import { computeStats } from '../shared/stats';
+import { caseTimeOf, plannedTimeOf } from '../shared/caseTimes';
 import type { CalendarGateway, Env, Repo } from './ports';
 import type { TableName, RowTypes } from './schema';
 
@@ -82,12 +83,24 @@ export function createService({ repo, env, calendar }: Deps) {
     const sps = new Map(repo.all('sps').map((p) => [p.spId, p]));
     const others = repo.all('sessions').filter((s) => s.sessionId !== selfId && !s.isDeleted && s.status !== 'cancelled' && s.date === input.date);
     const s1 = toMinutes(input.checkinTime), e1 = toMinutes(input.endTime);
+    const sameDayOn = getSettings().sameDayWarning !== false;
     for (const o of others) {
       const overlap = s1 < toMinutes(o.endTime) && toMinutes(o.checkinTime) < e1;
       if (o.unit === input.unit && o.topic === input.topic && o.startTime === input.startTime)
         warnings.push({ type: 'duplicate', otherSessionId: o.sessionId, message: `已有相同日期、單位、教案與開始時間的排程（${o.startTime}–${o.endTime}），可能重複登錄` });
-      if (!overlap) continue;
       const busy = liveAssignmentsOf(o.sessionId).filter((a) => a.attendance !== 'cancelled' && input.spIds.includes(a.spId));
+      if (!overlap) {
+        // 時間沒重疊，但同一位 SP 當天已有另一場（可在系統設定關閉此提醒）
+        if (sameDayOn)
+          for (const spId of new Set(busy.map((a) => a.spId))) {
+            const a = busy.find((x) => x.spId === spId)!;
+            warnings.push({
+              type: 'same_day', spId, otherSessionId: o.sessionId,
+              message: `${sps.get(spId)?.name || a.spNameSnapshot} 當天另有一場：${o.checkinTime} 報到、${plannedTimeOf(a, o).start}–${plannedTimeOf(a, o).end}「${topicOf(a, o)}」（${o.unit}，${o.location}）`,
+            });
+          }
+        continue;
+      }
       for (const a of busy)
         warnings.push({
           type: 'conflict', spId: a.spId, otherSessionId: o.sessionId,
@@ -111,7 +124,10 @@ export function createService({ repo, env, calendar }: Deps) {
       byTopic.set(t, [...(byTopic.get(t) || []), a.spNameSnapshot]);
     }
     const st = getSettings();
-    const caseLines = [...byTopic.entries()].map(([t, names]) => `・${t}：${names.join('、')}`);
+    const caseLines = [...byTopic.entries()].map(([t, names]) => {
+      const ct = caseTimeOf(t, s);
+      return `・${t}${ct.custom ? `（${ct.start}–${ct.end}）` : ''}：${names.join('、')}`;
+    });
     return {
       sessionId: s.sessionId,
       title: `【SP演出】${s.topic}｜${s.unit}`,
@@ -277,7 +293,7 @@ export function createService({ repo, env, calendar }: Deps) {
           approvedMinutes: null, minutesNote: '', verifyStatus: 'unverified', verifiedBy: '', verifiedAt: '', isDeleted: false,
           createdAt: now, updatedAt: now, updatedBy: actor, version: 1,
         });
-        const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking };
+        const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking, caseTimes: v.caseTimes };
         const auditCases = v.cases.map((c) => ({ topic: c.topic, sps: pairs.filter((p) => p.topic === c.topic).map((p) => spMap.get(p.spId)?.name) }));
         const initialSync = calendarOn ? 'pending' : 'disabled';
 
@@ -418,12 +434,13 @@ export function createService({ repo, env, calendar }: Deps) {
           repo.update('sessions', s);
           audit('session', sessionId, 'complete', cur, s);
         }
-        const minutes = diffMinutes(cur.startTime, cur.endTime);
         const changed: Assignment[] = [];
         for (const a of liveAssignmentsOf(sessionId)) {
           if (a.verifyStatus === 'verified' || a.attendance === 'cancelled') continue;
+          // 各教案可有自己的預定時段（分段演出）
+          const pt = plannedTimeOf(a, cur);
           const next: Assignment = {
-            ...a, attendance: 'present', actualStart: cur.startTime, actualEnd: cur.endTime, approvedMinutes: minutes,
+            ...a, attendance: 'present', actualStart: pt.start, actualEnd: pt.end, approvedMinutes: Math.max(0, diffMinutes(pt.start, pt.end)),
             verifyStatus: 'verified', verifiedBy: actor, verifiedAt: now, updatedAt: now, updatedBy: actor, version: a.version + 1,
           };
           repo.update('assignments', next);

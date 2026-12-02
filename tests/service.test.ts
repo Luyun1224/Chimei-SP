@@ -147,7 +147,7 @@ describe('排程中直接輸入 SP 姓名', () => {
     expect(r.assignments!.some((x) => x.spId === a.spId)).toBe(true);
     expect(r.sps!.some((p) => p.name === '郭志鴻')).toBe(true);
     // 同一天、不同教案、不同時段
-    ok(svc.dispatch('session.save', { input: { ...input([]), topic: '糖尿病衛教', checkinTime: '13:00', startTime: '13:30', endTime: '15:00', newSpNames: ['郭志鴻', '林小華'] }, requestId: 'n-2' }));
+    ok(svc.dispatch('session.save', { input: { ...input([]), topic: '糖尿病衛教', checkinTime: '13:00', startTime: '13:30', endTime: '15:00', newSpNames: ['郭志鴻', '林小華'] }, requestId: 'n-2', confirm: true }));
     expect(state.tables.sessions).toHaveLength(2);
     expect(state.tables.sps).toHaveLength(3);
     // 沒有任何 SP 時仍需提示
@@ -186,7 +186,7 @@ describe('同一場次多個教案', () => {
     ok(svc.dispatch('settings.save', { patch: { calendarId: '' } }));
     const a = addSp('甲');
     createSession([a.spId]);
-    createSession([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00', topic: '糖尿病衛教' });
+    ok(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00', topic: '糖尿病衛教' }), requestId: 'cal-2', confirm: true }));
     expect(state.tables.sessions.every((x) => x.syncStatus === 'disabled')).toBe(true);
     expect(svc.dispatch('session.resyncAll', {}).ok).toBe(false);
     ok(svc.dispatch('settings.save', { patch: { calendarId: 'primary' } }));
@@ -247,10 +247,19 @@ describe('衝突與重複偵測', () => {
     expect(r2.ok).toBe(true);
   });
 
-  it('不同時段不視為衝突；相同內容重複登錄會提醒', () => {
+  it('不同時段不視為衝突（但會提醒同日多場）；相同內容重複登錄會提醒', () => {
     const a = addSp('王小明'), b = addSp('李美華');
     createSession([a.spId]);
-    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'n1' }).ok).toBe(true);
+    const later = input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' });
+    const r1 = svc.dispatch('session.save', { input: later, requestId: 'n1' });
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      const ws = (r1.error.details as { warnings: { type: string; message: string }[] }).warnings;
+      expect(ws.map((w) => w.type)).toEqual(['same_day']);
+      expect(ws[0].message).toContain('王小明 當天另有一場');
+      expect(ws[0].message).toContain('08:30–11:30');
+    }
+    expect(svc.dispatch('session.save', { input: later, requestId: 'n1', confirm: true }).ok).toBe(true);
     const dup = svc.dispatch('session.save', { input: input([b.spId]), requestId: 'd1' });
     expect(dup.ok).toBe(false);
     if (!dup.ok) expect(JSON.stringify(dup.error.details)).toContain('duplicate');
@@ -487,5 +496,79 @@ describe('演出類型', () => {
     const cur = state.tables.sessions.find((x) => x.sessionId === s5.sessionId)!;
     const r = ok(svc.dispatch('session.save', { sessionId: cur.sessionId, input: input([b.spId], { date: '2026-11-07', category: '院外演出' }), expectedVersion: cur.version, requestId: 'edit-cat' }));
     expect(r.sessions![0].category).toBe('院外演出');
+  });
+});
+
+describe('教案分段時間（同一場各教案演出時間不同）', () => {
+  function multi(over: Record<string, unknown> = {}) {
+    const a = addSp('王小明'), b = addSp('李美華');
+    const r = ok(svc.dispatch('session.save', { requestId: 'ct-' + Math.random(), input: { ...input([]), topic: undefined, startTime: '08:30', endTime: '11:30', cases: [
+      { topic: '胸痛', spIds: [a.spId], startTime: '08:30', endTime: '09:30' },
+      { topic: '腹痛', spIds: [b.spId], startTime: '08:30', endTime: '10:30' },
+      { topic: '頭痛', spIds: [a.spId], startTime: '08:30', endTime: '11:30' },
+    ], ...over } }));
+    return { a, b, s: r.sessions![0] };
+  }
+
+  it('只記錄與整場不同的教案時段，並寫入日曆說明', () => {
+    const { s } = multi();
+    expect(s.caseTimes).toBe('胸痛 08:30-09:30；腹痛 08:30-10:30');
+    expect(cal.events[0].description).toContain('胸痛（08:30–09:30）：王小明');
+    expect(cal.events[0].description).toContain('頭痛：王小明');
+  });
+
+  it('依預定時間批次核定時，各教案以自己的時段計算分鐘數', () => {
+    const { s } = multi({ date: TODAY });
+    ok(svc.dispatch('session.verifyAllAsScheduled', { sessionId: s.sessionId }));
+    const mins = Object.fromEntries(state.tables.assignments.map((x) => [x.topic, x.approvedMinutes]));
+    expect(mins).toEqual({ 胸痛: 60, 腹痛: 120, 頭痛: 180 });
+    const chest = state.tables.assignments.find((x) => x.topic === '胸痛')!;
+    expect([chest.actualStart, chest.actualEnd]).toEqual(['08:30', '09:30']);
+  });
+
+  it('個別 LINE 通知帶入該教案的時段', () => {
+    const { s } = multi();
+    const text = renderIndividual(svc.getSettings().individualTemplate, s, '王小明', TODAY, '胸痛');
+    expect(text).toContain('08:30–09:30');
+  });
+
+  it('教案時段超出整場時間或結束早於開始時拒絕', () => {
+    const a = addSp('王小明');
+    const bad = (startTime: string, endTime: string) =>
+      svc.dispatch('session.save', { requestId: 'ct-bad-' + startTime + endTime, input: { ...input([]), topic: undefined, cases: [{ topic: 'X', spIds: [a.spId], startTime, endTime }] } });
+    expect(bad('08:00', '09:00').ok).toBe(false);
+    expect(bad('10:00', '12:00').ok).toBe(false);
+    expect(bad('10:00', '09:00').ok).toBe(false);
+    expect(bad('10:00', '').ok).toBe(false);
+  });
+
+  it('沒有分段的排程，通知指紋與原本相同（不會誤判需重新通知）', () => {
+    const a = addSp('王小明');
+    const s = createSession([a.spId]).sessions![0];
+    expect(s.caseTimes).toBe('');
+    const asg = state.tables.assignments[0];
+    ok(svc.dispatch('notify.mark', { assignmentIds: [asg.assignmentId], status: 'notified' }));
+    const latest = latestNotifications(state.tables.notifications).get(asg.assignmentId);
+    expect(notifyState(latest, s, asg)).toBe('notified');
+  });
+});
+
+describe('同一 SP 同日多場提醒', () => {
+  it('不同 SP 同一天不提醒；關閉設定後不再提醒（時段重疊仍提醒）', () => {
+    const a = addSp('王小明'), b = addSp('李美華');
+    createSession([a.spId]);
+    expect(svc.dispatch('session.save', { input: input([b.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'sd-1' }).ok).toBe(true);
+    ok(svc.dispatch('settings.save', { patch: { sameDayWarning: false } }));
+    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '16:00', startTime: '16:00', endTime: '17:00', topic: 'X' }), requestId: 'sd-2' }).ok).toBe(true);
+    const overlap = svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '09:00', startTime: '09:00', endTime: '10:00', topic: 'Y' }), requestId: 'sd-3' });
+    expect(overlap.ok).toBe(false);
+    if (!overlap.ok) expect(JSON.stringify(overlap.error.details)).toContain('conflict');
+  });
+
+  it('已取消的場次不列入同日提醒', () => {
+    const a = addSp('王小明');
+    const s = createSession([a.spId]).sessions![0];
+    ok(svc.dispatch('session.cancel', { sessionId: s.sessionId, reason: '單位取消', expectedVersion: s.version }));
+    expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'sd-4' }).ok).toBe(true);
   });
 });
