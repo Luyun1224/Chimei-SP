@@ -88,6 +88,7 @@ export const TABLES = {
       s('assignmentId', '明細編號'), s('sessionId', '排程編號'), s('spId', 'SP編號'), s('spNameSnapshot', 'SP姓名'), s('topic', '教案主題'),
       s('attendance', '出席狀態', ENUMS.attendance), s('actualStart', '實際開始'), s('actualEnd', '實際結束'),
       { key: 'approvedMinutes', type: 'nullable-number', label: '核定分鐘數' }, s('minutesNote', '時數備註'),
+      { key: 'rehearsalMinutes', type: 'number', label: '共識演練分鐘數' },
       s('verifyStatus', '核定狀態', ENUMS.verifyStatus), s('verifiedBy', '核定人員'), s('verifiedAt', '核定時間'),
       { key: 'isDeleted', type: 'bool', label: '已刪除' },
       s('createdAt', '建立時間'), s('updatedAt', '修改時間'), s('updatedBy', '修改者'),
@@ -133,6 +134,7 @@ export const SETTING_LABELS: Record<keyof Settings, string> = {
   feeHourly: '演出費（每小時）',
   feeHalf: '演出費（未滿 1 小時超過門檻加計）',
   feeThresholdMinutes: '演出費加計門檻（分鐘）',
+  rehearsalHourly: '共識演練費（每小時）',
 };
 
 export interface RowTypes {

@@ -98,7 +98,7 @@ export interface NormalizedSession {
   endTime: string;
   location: string;
   note: string;
-  cases: { topic: string; spIds: string[]; newSpNames: string[]; seeking: number; startTime: string; endTime: string }[];
+  cases: { topic: string; spIds: string[]; newSpNames: string[]; seeking: number; startTime: string; endTime: string; rehearsal: Record<string, number> }[];
   /** 尋找中摘要（教案×人數） */
   seeking: string;
   /** 教案分段時間摘要（只列與整場時間不同的教案） */
@@ -109,18 +109,37 @@ export interface NormalizedSession {
 
 const uniq = (a: string[]) => [...new Set(a)];
 
+/** 共識演練分鐘數：只保留此教案的 SP（spId 或新姓名），0 不記錄；不合法的數值回傳 NaN 交由驗證報錯 */
+function cleanRehearsal(raw: unknown, keys: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const k of keys) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (v === undefined || v === null || v === '' || v === 0) continue;
+    const n = Number(v);
+    out[k] = Number.isInteger(n) && n >= 0 && n <= 24 * 60 ? n : NaN;
+    if (out[k] === 0) delete out[k];
+  }
+  return out;
+}
+
 export function validateSessionInput(raw: SessionInput): NormalizedSession {
   const rawCases = Array.isArray(raw.cases) && raw.cases.length
     ? raw.cases
     : [{ topic: raw.topic || '', spIds: raw.spIds || [], newSpNames: raw.newSpNames || [] }];
-  const cases = rawCases.map((c) => ({
-    topic: clean(c.topic, MAX.text),
-    spIds: uniq((Array.isArray(c.spIds) ? c.spIds : []).map((x) => clean(x, 40)).filter(Boolean)),
-    newSpNames: uniq((Array.isArray(c.newSpNames) ? c.newSpNames : []).map((x) => clean(x, MAX.name)).filter(Boolean)),
-    seeking: Math.max(0, Math.min(50, Math.floor(Number((c as { seeking?: number }).seeking) || 0))),
-    startTime: clean((c as { startTime?: string }).startTime, 5),
-    endTime: clean((c as { endTime?: string }).endTime, 5),
-  }));
+  const cases = rawCases.map((c) => {
+    const spIds = uniq((Array.isArray(c.spIds) ? c.spIds : []).map((x) => clean(x, 40)).filter(Boolean));
+    const newSpNames = uniq((Array.isArray(c.newSpNames) ? c.newSpNames : []).map((x) => clean(x, MAX.name)).filter(Boolean));
+    return {
+      topic: clean(c.topic, MAX.text),
+      spIds,
+      newSpNames,
+      seeking: Math.max(0, Math.min(50, Math.floor(Number((c as { seeking?: number }).seeking) || 0))),
+      startTime: clean((c as { startTime?: string }).startTime, 5),
+      endTime: clean((c as { endTime?: string }).endTime, 5),
+      rehearsal: cleanRehearsal((c as { rehearsal?: unknown }).rehearsal, [...spIds, ...newSpNames]),
+    };
+  });
   const v: NormalizedSession = {
     date: clean(raw.date, 10),
     category: clean(raw.category, 40),
@@ -154,6 +173,7 @@ export function validateSessionInput(raw: SessionInput): NormalizedSession {
     seen.add(c.topic);
     if (!c.spIds.length && !c.newSpNames.length && !c.seeking) e[`case${i}.sps`] = '請選擇或輸入 SP，或勾選「SP 尋找中」';
     if (c.spIds.length + c.newSpNames.length > 50) e[`case${i}.sps`] = '單一教案 SP 人數過多';
+    if (Object.values(c.rehearsal).some((m) => !Number.isFinite(m))) e[`case${i}.rehearsal`] = '共識演練時數需介於 0–24 小時';
     // 教案分段時間：兩者皆空白＝沿用整場時間；有填就必須完整且落在整場演出時間內
     if (c.startTime || c.endTime) {
       const k = `case${i}.time`;
