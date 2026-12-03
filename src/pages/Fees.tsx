@@ -24,6 +24,9 @@ interface SpRow {
   rehFee: number;
 }
 
+/** 依演出時間排序：日期 → 開始時間 → 結束時間 */
+const byTime = (x: { date: string; start: string; end: string }, y: { date: string; start: string; end: string }) =>
+  x.date.localeCompare(y.date) || x.start.localeCompare(y.start) || x.end.localeCompare(y.end);
 const sumMinutes = (ls: FeeLine[]) => ls.reduce((n, l) => n + l.minutes, 0);
 const sumFee = (ls: FeeLine[]) => ls.reduce((n, l) => n + l.fee, 0);
 /** 演出日期（不重複） */
@@ -67,7 +70,8 @@ export default function Fees() {
       const r = item !== 'performance' && rehearsalLine(a, s, name, rule);
       if (r) out.push(r);
     }
-    return out.sort((x, y) => (x.date + x.start + x.spName).localeCompare(y.date + y.start + y.spName) || (x.kind === y.kind ? 0 : x.kind === 'performance' ? -1 : 1));
+    // 依演出時間排序；同一時段依 SP 姓名，同一位 SP 的演出費在前、共識演練費在後
+    return out.sort((x, y) => byTime(x, y) || x.spName.localeCompare(y.spName, 'zh-Hant') || (x.kind === y.kind ? 0 : x.kind === 'performance' ? -1 : 1));
   }, [snap, d, range[0], range[1], unit, spId, version, item, rule.hourly, rule.half, rule.threshold, rule.rehearsalHourly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const perfLines = useMemo(() => lines.filter((l) => l.kind === 'performance'), [lines]);
@@ -104,7 +108,8 @@ export default function Fees() {
       }
       m.set(l.spId, r);
     }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+    // 依每位 SP 最早一場的演出時間排序（lines 已依時間排序，第一筆即最早）；同時段依姓名
+    return [...m.values()].sort((a, b) => byTime(a.lines[0], b.lines[0]) || a.name.localeCompare(b.name, 'zh-Hant'));
   }, [lines]);
 
   const total = sumFee(lines);
