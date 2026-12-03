@@ -262,7 +262,7 @@ export default function Fees() {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="bg-mist/60 font-semibold">
+                <tr className="bg-mist/60 text-[16px] font-semibold">
                   <td colSpan={2} className="px-3 py-2.5">合計</td>
                   <td className="num px-3 py-2.5 text-right">{split ? perfLines.length : lines.length}</td>
                   <td />
@@ -276,7 +276,7 @@ export default function Fees() {
                   ) : (
                     <td className="num px-3 py-2.5 text-right">{fmtHours(minutes)}</td>
                   )}
-                  <td className="num px-3 py-2.5 text-right text-pine">{fmtMoney(total)}</td>
+                  <td className="num px-3 py-2.5 text-right text-[18px] text-pine">{fmtMoney(total)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -306,12 +306,18 @@ export default function Fees() {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="bg-mist/60 font-semibold">
-                  <td colSpan={rehLines.length > 0 ? 6 : 5} className="px-3 py-2.5 max-md:hidden">合計 {split ? `演出 ${perfLines.length} 人次、共識演練 ${rehLines.length} 人次` : `${lines.length} 人次`}</td>
-                  <td className="num px-3 py-2.5 text-right">{fmtHours(minutes)}</td>
-                  {version === 'final' && <td className="num px-3 py-2.5 text-right text-ink-3">{fmtHours(lines.reduce((n, l) => n + l.plannedMinutes, 0))}</td>}
-                  <td className="num px-3 py-2.5 text-right text-pine">{fmtMoney(total)}</td>
-                  {version === 'final' && <td className="num px-3 py-2.5 text-right">{total === plannedTotal ? '—' : fmtMoney(total - plannedTotal)}</td>}
+                <tr className="bg-mist/60 text-[16px] font-semibold">
+                  {/* 每一格對應上方欄位（含窄版／列印時隱藏的欄位），合計數字才會對齊最右側的時數與金額欄 */}
+                  <td colSpan={rehLines.length > 0 ? 3 : 2} className="px-3 py-3">
+                    合計<span className="ml-2 text-[13px] font-medium text-ink-2">{split ? `演出 ${perfLines.length} 人次、共識演練 ${rehLines.length} 人次` : `${lines.length} 人次`}</span>
+                  </td>
+                  <td className="max-md:hidden" />
+                  <td />
+                  <td className="max-md:hidden" />
+                  <td className="num px-3 py-3 text-right">{fmtHours(minutes)}</td>
+                  {version === 'final' && <td className="num px-3 py-3 text-right text-ink-3">{fmtHours(lines.reduce((n, l) => n + l.plannedMinutes, 0))}</td>}
+                  <td className="num px-3 py-3 text-right text-[18px] text-pine">{fmtMoney(total)}</td>
+                  {version === 'final' && <td className="num px-3 py-3 text-right">{total === plannedTotal ? '—' : fmtMoney(total - plannedTotal)}</td>}
                 </tr>
               </tfoot>
             </table>
