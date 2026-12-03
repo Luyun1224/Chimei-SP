@@ -123,9 +123,6 @@ export default function Fees() {
   /** 只列共識演練費時，人次與時數改以共識演練計 */
   const onlyReh = perfLines.length === 0 && rehLines.length > 0;
   const periodLabel = `${fmtDate(range[0])} – ${fmtDate(range[1])}`;
-  const perfRuleText = `演出費每滿 1 小時 ${fmtMoney(rule.hourly)} 元；未滿 1 小時的部分超過 ${rule.threshold} 分鐘加計 ${fmtMoney(rule.half)} 元`;
-  const rehRuleText = `共識演練費每小時 ${fmtMoney(rule.rehearsalHourly)} 元（依時數按比例計算）`;
-  const ruleText = item === 'performance' ? perfRuleText : item === 'rehearsal' ? rehRuleText : `${perfRuleText}；${rehRuleText}`;
   const title = item === 'rehearsal' ? '標準化病人（SP）共識演練費請領清單' : rehLines.length ? '標準化病人（SP）演出費及共識演練費請領清單' : '標準化病人（SP）演出費請領清單';
 
   const exportCsv = () => {
@@ -133,17 +130,17 @@ export default function Fees() {
     if (view === 'sp') {
       if (split) {
         download(`${name}_彙總.csv`, toCsv(
-          ['SP姓名', '演出人次', '演出日期', '演出時數', '演出費（元）', '共識演練時數', '共識演練費（元）', `合計金額（元，${versionLabel}）`, '簽收'],
+          ['SP姓名', '演出人次', '演出日期', '演出時數', '演出費（元）', '共識演練時數', '共識演練費（元）', `合計金額（元，${versionLabel}）`],
           [
-            ...bySp.map((r) => [r.name, r.perfCount, datesOf(r.lines), fmtHours(r.perfMinutes), r.perfFee, fmtHours(r.rehMinutes), r.rehFee, r.fee, '']),
-            ['合計', perfLines.length, '', fmtHours(perfMinutes), perfTotal, fmtHours(rehMinutes), rehTotal, total, ''],
+            ...bySp.map((r) => [r.name, r.perfCount, datesOf(r.lines), fmtHours(r.perfMinutes), r.perfFee, fmtHours(r.rehMinutes), r.rehFee, r.fee]),
+            ['合計', perfLines.length, '', fmtHours(perfMinutes), perfTotal, fmtHours(rehMinutes), rehTotal, total],
           ],
         ));
       } else {
         const what = onlyReh ? '共識演練' : '演出';
         download(`${name}_彙總.csv`, toCsv(
-          ['SP姓名', `${what}人次`, '演出日期', `${what}時數`, `金額（元，${versionLabel}）`, '簽收'],
-          [...bySp.map((r) => [r.name, r.lines.length, datesOf(r.lines), fmtHours(r.minutes), r.fee, '']), ['合計', lines.length, '', fmtHours(minutes), total, '']],
+          ['SP姓名', `${what}人次`, '演出日期', `${what}時數`, `金額（元，${versionLabel}）`],
+          [...bySp.map((r) => [r.name, r.lines.length, datesOf(r.lines), fmtHours(r.minutes), r.fee]), ['合計', lines.length, '', fmtHours(minutes), total]],
         ));
       }
     } else {
@@ -164,7 +161,6 @@ export default function Fees() {
           no="06"
           en="Fees"
           title="演出費用"
-          desc={<>依實際演出時數計算每位 SP 應核發的演出費；單位約 SP 提前共識演練的「共識演練費」另列一筆。計費標準：{perfRuleText}；{rehRuleText}（可在系統設定調整）。分為「預估」與「核定」兩個請領版本。</>}
           actions={<>
             <Button icon={<Download className="size-4" />} onClick={exportCsv} disabled={!lines.length}>匯出 Excel</Button>
             <Button variant="primary" icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!lines.length}>列印請款清單</Button>
@@ -227,8 +223,7 @@ export default function Fees() {
       <div className="hidden print:block">
         <div className="text-[12px] tracking-[0.2em] text-ink-3">奇美醫院臨床技能中心</div>
         <h1 className="display mt-1 text-[24px] font-semibold text-pine">{title}（{versionLabel}）</h1>
-        <p className="text-[12px] text-ink-2">{item === 'rehearsal' ? '依排程登錄之共識演練時數計算。' : version === 'estimate' ? '依預定演出時數估算，實際金額以核定版為準。' : '依核定之實際演出時數計算。'}{item !== 'rehearsal' && rehLines.length > 0 && '共識演練費依排程登錄之共識演練時數計算。'}</p>
-        <p className="mt-1 text-[12px] text-ink-2">期間：{periodLabel}{unit && `　申請單位：${unit}`}　計費標準：{ruleText}</p>
+        <p className="mt-1 text-[12px] text-ink-2">期間：{periodLabel}{unit && `　申請單位：${unit}`}</p>
         <p className="mb-3 text-[12px] text-ink-2">合計：{bySp.length} 人、{split ? `演出 ${perfLines.length} 人次 ${fmtHours(perfMinutes)} 小時、共識演練 ${rehLines.length} 人次 ${fmtHours(rehMinutes)} 小時` : `${lines.length} 人次、${fmtHours(minutes)} 小時`}、新臺幣 <b>{fmtMoney(total)}</b> 元{split && `（演出費 ${fmtMoney(perfTotal)} 元＋共識演練費 ${fmtMoney(rehTotal)} 元）`}{version === 'final' && plannedTotal !== total && `（預估 ${fmtMoney(plannedTotal)} 元，差額 ${fmtMoney(total - plannedTotal)} 元）`}</p>
       </div>
 
@@ -240,9 +235,9 @@ export default function Fees() {
             <table className="tbl">
               <thead>
                 {split ? (
-                  <tr><th className="w-10">#</th><th>SP 姓名</th><th className="text-right">人次</th><th>演出日期</th><th className="text-right">演出時數</th><th className="text-right">演出費</th><th className="text-right">共識時數</th><th className="text-right">共識演練費</th><th className="text-right">合計（元）</th><th className="hidden w-32 print:table-cell">簽收</th></tr>
+                  <tr><th className="w-10">#</th><th>SP 姓名</th><th className="text-right">人次</th><th>演出日期</th><th className="text-right">演出時數</th><th className="text-right">演出費</th><th className="text-right">共識時數</th><th className="text-right">共識演練費</th><th className="text-right">合計（元）</th></tr>
                 ) : (
-                  <tr><th className="w-10">#</th><th>SP 姓名</th><th className="text-right">人次</th><th>演出日期</th><th className="text-right">{onlyReh ? '共識時數' : '時數'}</th><th className="text-right">金額（元）</th><th className="hidden w-32 print:table-cell">簽收</th></tr>
+                  <tr><th className="w-10">#</th><th>SP 姓名</th><th className="text-right">人次</th><th>演出日期</th><th className="text-right">{onlyReh ? '共識時數' : '時數'}</th><th className="text-right">金額（元）</th></tr>
                 )}
               </thead>
               <tbody>
@@ -263,7 +258,6 @@ export default function Fees() {
                       <td className="num text-right">{fmtHours(r.minutes)}</td>
                     )}
                     <td className="num text-right font-semibold">{fmtMoney(r.fee)}</td>
-                    <td className="hidden print:table-cell" />
                   </tr>
                 ))}
               </tbody>
@@ -283,7 +277,6 @@ export default function Fees() {
                     <td className="num px-3 py-2.5 text-right">{fmtHours(minutes)}</td>
                   )}
                   <td className="num px-3 py-2.5 text-right text-pine">{fmtMoney(total)}</td>
-                  <td className="hidden print:table-cell" />
                 </tr>
               </tfoot>
             </table>
@@ -326,7 +319,7 @@ export default function Fees() {
         </Card>
       )}
 
-      <p className={cx('mt-3 text-[12px] text-ink-3 print:hidden')}>點選明細可開啟該場排程。列印時會自動加上表頭與簽收欄，可直接附於請款／借支單據。共識演練費需單獨請款時，可將「費用項目」切換為「共識演練費」再匯出或列印。</p>
+      <p className={cx('mt-3 text-[12px] text-ink-3 print:hidden')}>點選明細可開啟該場排程。列印時會自動加上表頭，可直接附於請款／借支單據。共識演練費需單獨請款時，可將「費用項目」切換為「共識演練費」再匯出或列印。</p>
     </div>
   );
 }
