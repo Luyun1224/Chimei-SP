@@ -281,20 +281,28 @@ export function createService({ repo, env, calendar }: Deps) {
           }
         }
         // 展開為（教案, SP）組合；同一位 SP 可在同一場次演出不同教案
-        const pairs: { topic: string; spId: string }[] = [];
+        // 共識演練分鐘數：直接輸入的姓名換成 spId
+        const pairs: { topic: string; spId: string; rehearsal: number }[] = [];
         for (const c of v.cases) {
+          const rehearsal = new Map<string, number>();
+          for (const spId of c.spIds) if (c.rehearsal[spId]) rehearsal.set(spId, c.rehearsal[spId]);
+          for (const n of c.newSpNames) if (c.rehearsal[n]) rehearsal.set(resolved.get(n)!, c.rehearsal[n]);
           const ids = [...c.spIds, ...c.newSpNames.map((n) => resolved.get(n)!)];
-          for (const spId of new Set(ids)) pairs.push({ topic: c.topic, spId });
+          for (const spId of new Set(ids)) pairs.push({ topic: c.topic, spId, rehearsal: rehearsal.get(spId) || 0 });
         }
         const keyOf = (x: { topic: string; spId: string }) => `${x.spId}|${x.topic}`;
         const spMap = new Map(repo.all('sps').map((p) => [p.spId, p]));
-        const newAssignment = (sid: string, spId: string, topic: string): Assignment => ({
+        const newAssignment = (sid: string, spId: string, topic: string, rehearsal: number): Assignment => ({
           assignmentId: id('A'), sessionId: sid, spId, spNameSnapshot: spMap.get(spId)!.name, topic, attendance: 'pending', actualStart: '', actualEnd: '',
-          approvedMinutes: null, minutesNote: '', verifyStatus: 'unverified', verifiedBy: '', verifiedAt: '', isDeleted: false,
+          approvedMinutes: null, minutesNote: '', rehearsalMinutes: rehearsal, verifyStatus: 'unverified', verifiedBy: '', verifiedAt: '', isDeleted: false,
           createdAt: now, updatedAt: now, updatedBy: actor, version: 1,
         });
         const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking, caseTimes: v.caseTimes };
-        const auditCases = v.cases.map((c) => ({ topic: c.topic, sps: pairs.filter((p) => p.topic === c.topic).map((p) => spMap.get(p.spId)?.name) }));
+        const auditCases = v.cases.map((c) => {
+          const ps = pairs.filter((p) => p.topic === c.topic);
+          const rehearsal = ps.filter((p) => p.rehearsal).map((p) => `${spMap.get(p.spId)?.name} ${p.rehearsal} 分鐘`);
+          return { topic: c.topic, sps: ps.map((p) => spMap.get(p.spId)?.name), ...(rehearsal.length && { rehearsal }) };
+        });
         const initialSync = calendarOn ? 'pending' : 'disabled';
 
         if (!sessionId) {
@@ -303,7 +311,7 @@ export function createService({ repo, env, calendar }: Deps) {
             isDeleted: false, deleteReason: '', requestId: reqFor(d), createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor, version: 1,
           }));
           repo.insert('sessions', created);
-          repo.insert('assignments', created.flatMap((s) => pairs.map((p) => newAssignment(s.sessionId, p.spId, p.topic))));
+          repo.insert('assignments', created.flatMap((s) => pairs.map((p) => newAssignment(s.sessionId, p.spId, p.topic, p.rehearsal))));
           for (const s of created)
             audit('session', s.sessionId, 'create', null, { ...s, cases: auditCases }, [created.length > 1 ? `一次建立 ${created.length} 個日期` : '', ...warnings.map((w) => w.message)].filter(Boolean).join('；'));
           rememberOptions(v);
@@ -322,14 +330,22 @@ export function createService({ repo, env, calendar }: Deps) {
         const locked = removed.filter((a) => a.verifyStatus === 'verified');
         if (locked.length) throw new AppError('STATE', `${locked.map((a) => a.spNameSnapshot).join('、')} 已完成時數核定，請先在「演出核定」取消核定後再移除或更換教案`);
         for (const a of removed) repo.update('assignments', { ...a, isDeleted: true, updatedAt: now, updatedBy: actor, version: a.version + 1 });
-        // 舊資料（明細沒有教案）補上教案
-        for (const a of existing) if (!a.topic && wanted.has(existingKey(a))) repo.update('assignments', { ...a, topic: cur.topic, updatedAt: now, updatedBy: actor, version: a.version + 1 });
+        // 保留的明細：舊資料（明細沒有教案）補上教案；共識演練時數有變更者更新
+        const pairOf = new Map(pairs.map((p) => [keyOf(p), p]));
+        for (const a of existing) {
+          const p = pairOf.get(existingKey(a));
+          if (!p) continue;
+          const patch: Partial<Assignment> = {};
+          if (!a.topic) patch.topic = cur.topic;
+          if ((a.rehearsalMinutes || 0) !== p.rehearsal) patch.rehearsalMinutes = p.rehearsal;
+          if (Object.keys(patch).length) repo.update('assignments', { ...a, ...patch, updatedAt: now, updatedBy: actor, version: a.version + 1 });
+        }
         const have = new Set(existing.map(existingKey));
-        const added = pairs.filter((p) => !have.has(keyOf(p))).map((p) => newAssignment(sessionId, p.spId, p.topic));
+        const added = pairs.filter((p) => !have.has(keyOf(p))).map((p) => newAssignment(sessionId, p.spId, p.topic, p.rehearsal));
         if (added.length) repo.insert('assignments', added);
         const next: Session = { ...cur, ...fields, syncStatus: cur.calendarEventId || calendarOn ? 'pending' : 'disabled', updatedAt: now, updatedBy: actor, version: cur.version + 1 };
         repo.update('sessions', next);
-        audit('session', sessionId, 'update', { ...cur, cases: existing.map((a) => ({ topic: topicOf(a, cur), sp: a.spNameSnapshot })) }, { ...next, cases: auditCases }, warnings.map((w) => w.message).join('；'));
+        audit('session', sessionId, 'update', { ...cur, cases: existing.map((a) => ({ topic: topicOf(a, cur), sp: a.spNameSnapshot, ...(a.rehearsalMinutes && { rehearsal: a.rehearsalMinutes }) })) }, { ...next, cases: auditCases }, warnings.map((w) => w.message).join('；'));
         rememberOptions(v);
         return { sessions: [next], warnings };
       });

@@ -126,6 +126,10 @@ export default function Settings() {
                 <Field label="門檻（分鐘）"><input type="number" min={0} max={59} className="field num" value={form.feeThresholdMinutes ?? 15} onChange={(e) => setForm({ ...form, feeThresholdMinutes: Number(e.target.value) })} /></Field>
               </div>
               <p className="mt-1 text-[12px] text-ink-3">每滿 1 小時計每小時金額；未滿 1 小時的部分超過門檻分鐘數，加計一次。</p>
+              <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-line pt-3">
+                <Field label="共識演練費每小時（元）"><input type="number" min={0} className="field num w-40" value={form.rehearsalHourly ?? 200} onChange={(e) => setForm({ ...form, rehearsalHourly: Number(e.target.value) })} /></Field>
+                <p className="mb-2 flex-1 text-[12px] text-ink-3">單位約 SP 提前做共識演練時，在排程的教案中勾選「有共識演練費」並輸入時數；依時數按比例計算（例：1.5 小時 × 200 = 300 元）。</p>
+              </div>
             </div>
             <label className="flex items-start gap-3 rounded-[14px] bg-mist/60 p-3">
               <input type="checkbox" className="mt-1 size-4 accent-[#284A45]" checked={form.sameDayWarning !== false} onChange={(e) => setForm({ ...form, sameDayWarning: e.target.checked })} />

@@ -572,3 +572,66 @@ describe('同一 SP 同日多場提醒', () => {
     expect(svc.dispatch('session.save', { input: input([a.spId], { checkinTime: '13:00', startTime: '13:30', endTime: '15:00' }), requestId: 'sd-4' }).ok).toBe(true);
   });
 });
+
+describe('共識演練費（單位約 SP 提前共識演練）', () => {
+  it('每小時 200 元，依時數按比例計算；可在設定調整', async () => {
+    const { feeRule, rehearsalFeeFor } = await import('../shared/fee');
+    const r = feeRule({});
+    expect(r.rehearsalHourly).toBe(200);
+    expect(rehearsalFeeFor(60, r)).toBe(200);
+    expect(rehearsalFeeFor(90, r)).toBe(300);
+    expect(rehearsalFeeFor(120, r)).toBe(400);
+    expect(rehearsalFeeFor(0, r)).toBe(0);
+    expect(rehearsalFeeFor(60, feeRule({ rehearsalHourly: 300 }))).toBe(300);
+    expect(svc.getSettings().rehearsalHourly).toBe(200);
+  });
+
+  it('新增排程時逐位設定共識演練時數（含直接輸入的新 SP），未填者為 0', () => {
+    const a = addSp('王小明'), b = addSp('李美華');
+    ok(svc.dispatch('session.save', { requestId: 'rh-1', input: { ...input([]), topic: undefined, cases: [
+      { topic: '胸痛', spIds: [a.spId, b.spId], newSpNames: ['張新人'], rehearsal: { [a.spId]: 120, 張新人: 90 } },
+    ] } }));
+    const byName = Object.fromEntries(state.tables.assignments.map((x) => [x.spNameSnapshot, x.rehearsalMinutes]));
+    expect(byName).toEqual({ 王小明: 120, 李美華: 0, 張新人: 90 });
+    const log = state.tables.audit.find((x) => x.entity === 'session' && x.action === 'create')!;
+    expect(log.after).toContain('王小明 120 分鐘');
+  });
+
+  it('編輯排程可修改或移除共識演練時數，不會重建明細', () => {
+    const a = addSp('王小明');
+    const s = ok(svc.dispatch('session.save', { requestId: 'rh-2', input: { ...input([]), topic: undefined, cases: [{ topic: '胸痛', spIds: [a.spId], rehearsal: { [a.spId]: 60 } }] } })).sessions![0];
+    const before = state.tables.assignments[0];
+    const s2 = ok(svc.dispatch('session.save', { sessionId: s.sessionId, expectedVersion: s.version, requestId: 'rh-2e', input: { ...input([]), topic: undefined, cases: [{ topic: '胸痛', spIds: [a.spId], rehearsal: { [a.spId]: 150 } }] } })).sessions![0];
+    expect(state.tables.assignments).toHaveLength(1);
+    expect(state.tables.assignments[0].assignmentId).toBe(before.assignmentId);
+    expect(state.tables.assignments[0].rehearsalMinutes).toBe(150);
+    ok(svc.dispatch('session.save', { sessionId: s.sessionId, expectedVersion: s2.version, requestId: 'rh-2f', input: { ...input([]), topic: undefined, cases: [{ topic: '胸痛', spIds: [a.spId] }] } }));
+    expect(state.tables.assignments[0].rehearsalMinutes).toBe(0);
+  });
+
+  it('共識演練時數不合法時拒絕', () => {
+    const a = addSp('王小明');
+    const bad = (m: unknown) => svc.dispatch('session.save', { requestId: 'rh-bad-' + String(m), input: { ...input([]), topic: undefined, cases: [{ topic: 'X', spIds: [a.spId], rehearsal: { [a.spId]: m as number } }] } });
+    expect(bad(-30).ok).toBe(false);
+    expect(bad(2000).ok).toBe(false);
+    expect(bad(12.5).ok).toBe(false);
+    expect(bad(60).ok).toBe(true);
+  });
+
+  it('請款清單：共識演練費另列一筆；演出缺席仍列入，排程取消不列入', async () => {
+    const { feeLine, feeRule, rehearsalLine } = await import('../shared/fee');
+    const rule = feeRule(svc.getSettings());
+    const a = addSp('王小明'), b = addSp('李美華');
+    const s = ok(svc.dispatch('session.save', { requestId: 'rh-3', input: { ...input([]), topic: undefined, date: TODAY, cases: [{ topic: '胸痛', spIds: [a.spId, b.spId], rehearsal: { [a.spId]: 90 } }] } })).sessions![0];
+    const [x, y] = state.tables.assignments;
+    const r = rehearsalLine(x, s, '王小明', rule)!;
+    expect(r).toMatchObject({ kind: 'rehearsal', minutes: 90, fee: 300, topic: '胸痛' });
+    expect(feeLine(x, s, '王小明', rule)!.kind).toBe('performance');
+    expect(rehearsalLine(y, s, '李美華', rule)).toBeNull();
+    // 演出當天缺席：演出費不列入，共識演練費仍列入
+    expect(feeLine({ ...x, attendance: 'absent' }, s, '', rule)).toBeNull();
+    expect(rehearsalLine({ ...x, attendance: 'absent' }, s, '', rule)?.fee).toBe(300);
+    expect(rehearsalLine(x, { ...s, status: 'cancelled' }, '', rule)).toBeNull();
+    expect(rehearsalLine(x, { ...s, isDeleted: true }, '', rule)).toBeNull();
+  });
+});

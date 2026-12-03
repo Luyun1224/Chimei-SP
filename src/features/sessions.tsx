@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, CalendarCheck2, CalendarPlus, Check, CheckCheck, Copy, Clock, History, MapPin, Pencil, Plus, RefreshCw, Tag, Trash2, Users, X, XCircle } from 'lucide-react';
-import type { Assignment, AuditEntry, Session, SessionInput, Warning } from '../../shared/types';
+import type { Assignment, AuditEntry, SP, Session, SessionInput, Warning } from '../../shared/types';
 import { AppError, validateSessionInput } from '../../shared/validate';
 import { addDays, diffMinutes, fmtDate, fmtDateShort, fmtDuration, toMinutes } from '../../shared/time';
 import { categoryOptions, notifyState } from '../../shared/template';
 import { topicOf } from '../../shared/stats';
 import { parseSeeking } from '../../shared/seeking';
 import { caseTimeOf, parseCaseTimes, plannedTimeOf } from '../../shared/caseTimes';
-import { feeLine, feeRule, fmtMoney, type FeeLine } from '../../shared/fee';
+import { feeLine, feeRule, fmtMoney, rehearsalFeeFor, rehearsalLine, type FeeLine, type FeeRule } from '../../shared/fee';
 import { API_VERSION } from '../../shared/version';
 import { useCanEdit, useData, spName } from '../lib/store';
 import { ApiCallError, call, newRequestId } from '../lib/api';
@@ -51,12 +51,25 @@ export function SessionUIProvider({ children }: { children: ReactNode }) {
 }
 
 // ======================= 表單 =======================
-/** start／end 空白＝沿用整場演出時間；有值＝此教案自己的演出時段（分段演出） */
-interface CaseRow { key: string; topic: string; sps: string[]; seeking: number; start: string; end: string }
+/**
+ * start／end 空白＝沿用整場演出時間；有值＝此教案自己的演出時段（分段演出）
+ * rehearsal：共識演練時數（小時，字串方便輸入小數），key 與 sps 相同（spId 或 'new:姓名'）
+ */
+interface CaseRow { key: string; topic: string; sps: string[]; seeking: number; start: string; end: string; rehearsalOn: boolean; rehearsal: Record<string, string> }
 interface FormState { date: string; extraDates: string[]; category: string; unit: string; checkinTime: string; startTime: string; endTime: string; location: string; note: string; cases: CaseRow[] }
 let caseSeq = 0;
-const newCase = (topic = '', sps: string[] = [], seeking = 0, start = '', end = ''): CaseRow => ({ key: `c${++caseSeq}`, topic, sps, seeking, start, end });
+const newCase = (topic = '', sps: string[] = [], seeking = 0, start = '', end = ''): CaseRow => ({ key: `c${++caseSeq}`, topic, sps, seeking, start, end, rehearsalOn: false, rehearsal: {} });
 const isTime = (x: string) => /^\d\d:\d\d$/.test(x);
+/** 共識演練時數（小時字串）→ 分鐘；空白為 0，格式錯誤為 NaN */
+const hoursToMinutes = (h: string | undefined) => {
+  const t = String(h ?? '').trim();
+  if (!t) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 60) : NaN;
+};
+const minutesToHours = (m: number) => String(Math.round((m / 60) * 100) / 100);
+/** 此教案實際列入的共識演練（只算目前名單上、有填時數的 SP） */
+const rehearsalOf = (c: CaseRow) => (c.rehearsalOn ? c.sps.map((id) => ({ id, minutes: hoursToMinutes(c.rehearsal[id]) })).filter((x) => x.minutes !== 0) : []);
 const blank = (date?: string): FormState => ({ date: date || '', extraDates: [], category: '', unit: '', checkinTime: '08:00', startTime: '08:30', endTime: '12:00', location: '', note: '', cases: [newCase()] });
 
 function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; prefill?: NewPrefill } | { kind: 'edit'; id: string } | null; onClose: () => void; onSaved: (id: string) => void }) {
@@ -77,12 +90,18 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
     const fromSession = (src: Session, date: string): FormState => {
       // 依教案分組既有 SP
       const groups = new Map<string, string[]>();
+      const rehearsal = new Map<string, Record<string, string>>();
       for (const a of d.bySession.get(src.sessionId) || []) {
         if (a.attendance === 'cancelled' && src.status !== 'cancelled') continue;
         const t = topicOf(a, src);
         groups.set(t, [...(groups.get(t) || []), a.spId]);
+        if (a.rehearsalMinutes) rehearsal.set(t, { ...rehearsal.get(t), [a.spId]: minutesToHours(a.rehearsalMinutes) });
       }
-      const cases = [...groups.entries()].map(([t, ids]) => newCase(t, ids));
+      const cases = [...groups.entries()].map(([t, ids]) => {
+        const c = newCase(t, ids);
+        const r = rehearsal.get(t);
+        return r ? { ...c, rehearsalOn: true, rehearsal: r } : c;
+      });
       // 尋找中的 SP：併入對應教案，沒有任何 SP 的教案另起一列
       for (const sk of parseSeeking(src.seeking)) {
         const c = cases.find((x) => x.topic === sk.topic);
@@ -113,7 +132,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
   };
   const setCase = (i: number, patch: Partial<CaseRow>) => {
     setForm((f) => ({ ...f, cases: f.cases.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
-    setErrors((e) => ({ ...e, [`case${i}.topic`]: '', [`case${i}.sps`]: '', [`case${i}.time`]: '', topic: '', spIds: '' }));
+    setErrors((e) => ({ ...e, [`case${i}.topic`]: '', [`case${i}.sps`]: '', [`case${i}.time`]: '', [`case${i}.rehearsal`]: '', topic: '', spIds: '' }));
   };
   const addCase = () => setForm((f) => ({ ...f, cases: [...f.cases, newCase()] }));
   const removeCase = (i: number) => setForm((f) => ({ ...f, cases: f.cases.filter((_, j) => j !== i) }));
@@ -165,6 +184,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
   const anyCustom = form.cases.some((c) => c.start || c.end);
   const personMinutes = form.cases.reduce((n, c) => n + c.sps.length * caseMinutes(c), 0);
   const seekingCount = form.cases.reduce((n, c) => n + c.seeking, 0);
+  const rehearsalCount = form.cases.reduce((n, c) => n + rehearsalOf(c).length, 0);
 
   /** 表單 → API：'new:姓名' 轉為 newSpNames */
   const payload = (): SessionInput => ({
@@ -176,6 +196,8 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
       seeking: c.seeking,
       startTime: c.start,
       endTime: c.end,
+      // 共識演練：既有 SP 用 spId、直接輸入的新 SP 用姓名當 key
+      rehearsal: Object.fromEntries(rehearsalOf(c).map((x) => [isNewSp(x.id) ? x.id.slice(NEW_SP_PREFIX.length) : x.id, x.minutes])),
     })),
   });
 
@@ -196,6 +218,15 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
 
   async function submit(confirm = false) {
     const categoryError = form.category.trim() ? '' : '請選擇演出類型（年度統計用）';
+    // 共識演練時數格式（前端先擋，避免 NaN 送到後端）
+    const rehearsalErrors: Record<string, string> = {};
+    form.cases.forEach((c, i) => {
+      if (rehearsalOf(c).some((x) => !Number.isFinite(x.minutes) || x.minutes > 24 * 60)) rehearsalErrors[`case${i}.rehearsal`] = '共識演練時數請輸入 0–24 之間的數字（例：1.5）';
+    });
+    if (Object.keys(rehearsalErrors).length) {
+      setErrors(rehearsalErrors);
+      return;
+    }
     try {
       validateSessionInput(payload());
     } catch (e) {
@@ -257,7 +288,7 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
         width={640}
         footer={
           <>
-            <span className="mr-auto text-[12px] text-ink-3">{minutes > 0 && `預定演出 ${fmtDuration(minutes)} · ${form.cases.length} 個教案 · ${personTimes} 人次${anyCustom && personTimes ? `（共 ${fmtDuration(personMinutes)}）` : ''}${seekingCount ? ` · 尋找中 ${seekingCount} 位` : ''}`}</span>
+            <span className="mr-auto text-[12px] text-ink-3">{minutes > 0 && `預定演出 ${fmtDuration(minutes)} · ${form.cases.length} 個教案 · ${personTimes} 人次${anyCustom && personTimes ? `（共 ${fmtDuration(personMinutes)}）` : ''}${seekingCount ? ` · 尋找中 ${seekingCount} 位` : ''}${rehearsalCount ? ` · 共識演練 ${rehearsalCount} 人次` : ''}`}</span>
             <Button onClick={onClose}>取消</Button>
             <Button variant="primary" loading={saving} onClick={() => submit(false)} icon={<CalendarCheck2 className="size-4" />}>
               {!editing && form.extraDates.length ? `儲存 ${form.extraDates.length + 1} 個日期` : st.calendarId ? '儲存並排入日曆' : '儲存'}
@@ -348,6 +379,14 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
                     {c.seeking > 0 && <span className="text-[12px] text-ink-3">找到後再編輯排程加入即可，總覽會持續提醒</span>}
                   </div>
                   {errors[`case${i}.sps`] && <p className="mt-1 text-[12px] text-danger">{errors[`case${i}.sps`]}</p>}
+                  <RehearsalRow
+                    index={i}
+                    row={c}
+                    sps={snap.sps}
+                    rule={feeRule(st)}
+                    error={errors[`case${i}.rehearsal`]}
+                    onChange={(patch) => setCase(i, patch)}
+                  />
                 </motion.li>
               ))}
             </ol>
@@ -537,6 +576,10 @@ function SessionDetailDrawer({ id, onClose, onEdit, onCopy }: { id: string | nul
                           const f = feeLine(a, s, '', feeRule(snap.settings));
                           return f ? <span className="num text-[13px] text-ink-2">演出費 <b className="text-ink">{fmtMoney(f.fee)}</b> 元{f.basis === 'estimated' && <span className="text-[11px] text-warn">（預估）</span>}</span> : null;
                         })()}
+                        {canEdit && (() => {
+                          const r = rehearsalLine(a, s, '', feeRule(snap.settings));
+                          return r ? <span className="num rounded-full bg-pine-50 px-2 py-0.5 text-[12px] text-pine ring-1 ring-pine/20">共識演練 {fmtDuration(r.minutes)} · {fmtMoney(r.fee)} 元</span> : null;
+                        })()}
                         <span className="ml-auto"><NotifyBadge state={notifyState(d.latestNotify.get(a.assignmentId), s, a)} /></span>
                       </li>
                     ))}
@@ -545,14 +588,18 @@ function SessionDetailDrawer({ id, onClose, onEdit, onCopy }: { id: string | nul
               ))}
             </div>
             {canEdit && (() => {
-              const fees = list.map((a) => feeLine(a, s, '', feeRule(snap.settings))).filter(Boolean) as FeeLine[];
-              if (!fees.length) return null;
-              const total = fees.reduce((n, f) => n + f.fee, 0);
+              const rule = feeRule(snap.settings);
+              const fees = list.map((a) => feeLine(a, s, '', rule)).filter(Boolean) as FeeLine[];
+              const rehearsals = list.map((a) => rehearsalLine(a, s, '', rule)).filter(Boolean) as FeeLine[];
+              if (!fees.length && !rehearsals.length) return null;
+              const perf = fees.reduce((n, f) => n + f.fee, 0);
+              const reh = rehearsals.reduce((n, f) => n + f.fee, 0);
               const est = fees.some((f) => f.basis === 'estimated');
               return (
                 <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[14px] bg-gold-50 px-4 py-3 text-[14px] ring-1 ring-gold/40">
-                  <span className="text-ink-2">本場演出費合計</span>
-                  <b className="num text-[18px] text-ink">{fmtMoney(total)}</b> 元
+                  <span className="text-ink-2">本場費用合計</span>
+                  <b className="num text-[18px] text-ink">{fmtMoney(perf + reh)}</b> 元
+                  {reh > 0 && <span className="num text-[12px] text-ink-2">（演出費 {fmtMoney(perf)}＋共識演練費 {fmtMoney(reh)}）</span>}
                   {est && <span className="text-[12px] text-warn">（含預估，核定後依實際時數）</span>}
                   <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { onClose(); navigate('/fees'); }}>查看費用明細 →</Button>
                 </div>
@@ -818,6 +865,62 @@ function CaseTimeRow({ index, row, sessionStart, sessionEnd, minutes, error, onC
         </div>
       )}
       {error ? <p role="alert" className="mt-1 text-[12px] text-danger">{error}</p> : custom && <p className="mt-1 text-[12px] text-ink-3">需在整場演出時間 {sessionStart}–{sessionEnd} 之內；核定、演出費與 LINE 提醒會依此時段計算</p>}
+    </div>
+  );
+}
+
+/** 共識演練費：單位約 SP 提前做共識演練時勾選，逐位輸入共識演練時數（每小時金額可在系統設定調整） */
+function RehearsalRow({ index, row, sps, rule, error, onChange }: {
+  index: number; row: CaseRow; sps: SP[]; rule: FeeRule; error?: string; onChange: (patch: Partial<CaseRow>) => void;
+}) {
+  const [all, setAll] = useState('');
+  const names = useMemo(() => new Map(sps.map((p) => [p.spId, p.name])), [sps]);
+  const label = (id: string) => (isNewSp(id) ? id.slice(NEW_SP_PREFIX.length) : names.get(id) || id);
+  const feeOf = (h: string | undefined) => {
+    const m = hoursToMinutes(h);
+    return Number.isFinite(m) && m > 0 ? rehearsalFeeFor(m, rule) : 0;
+  };
+  const total = row.sps.reduce((n, id) => n + feeOf(row.rehearsal[id]), 0);
+  const hourInput = (value: string, onValue: (v: string) => void, aria: string) => (
+    <input type="number" inputMode="decimal" min={0} max={24} step={0.5} aria-label={aria} placeholder="0" className={cx('field num !h-9 !w-[84px] !py-1', error && 'field-error')} value={value} onChange={(e) => onValue(e.target.value)} />
+  );
+  return (
+    <div className={cx('mt-2 rounded-[12px] px-3 py-2 text-[13px] transition', row.rehearsalOn ? 'bg-pine-50 ring-1 ring-pine/20' : 'bg-mist/50', error && 'ring-1 ring-danger/50')}>
+      <label className="flex cursor-pointer flex-wrap items-center gap-2 text-ink-2">
+        <input type="checkbox" className="size-4 accent-[#284A45]" checked={row.rehearsalOn} onChange={(e) => onChange({ rehearsalOn: e.target.checked })} aria-label={`第 ${index + 1} 個教案有共識演練費`} />
+        有共識演練費
+        <span className="text-[12px] text-ink-3">（單位約 SP 提前做共識演練，每小時 {fmtMoney(rule.rehearsalHourly)} 元）</span>
+      </label>
+      {row.rehearsalOn && (
+        row.sps.length === 0 ? (
+          <p className="mt-1 text-[12px] text-ink-3">請先在上方選擇 SP，再輸入各自的共識演練時數。</p>
+        ) : (
+          <div className="mt-2 space-y-2">
+            {row.sps.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2 text-ink-2">
+                <span>全部 SP 統一</span>
+                {hourInput(all, (v) => { setAll(v); onChange({ rehearsal: Object.fromEntries(row.sps.map((id) => [id, v])) }); }, `第 ${index + 1} 個教案全部 SP 共識演練時數`)}
+                <span>小時</span>
+                <span className="text-[12px] text-ink-3">（之後可逐位調整）</span>
+              </div>
+            )}
+            <ul className="grid gap-1.5 sm:grid-cols-2">
+              {row.sps.map((id) => (
+                <li key={id} className="flex items-center gap-2 rounded-[10px] bg-white px-2.5 py-1.5 ring-1 ring-line">
+                  <span className="min-w-0 flex-1 truncate font-medium text-ink">{label(id)}</span>
+                  {hourInput(row.rehearsal[id] ?? '', (v) => onChange({ rehearsal: { ...row.rehearsal, [id]: v } }), `${label(id)} 共識演練時數`)}
+                  <span className="text-ink-3">小時</span>
+                  <span className="num w-14 text-right text-ink">{feeOf(row.rehearsal[id]) ? `${fmtMoney(feeOf(row.rehearsal[id]))} 元` : '—'}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[12px] text-ink-3">
+              共識演練費合計 <b className="num text-ink">{fmtMoney(total)}</b> 元；時數留空或 0 的 SP 不列入。會另外列在「演出費用」請款清單。
+            </p>
+          </div>
+        )
+      )}
+      {error && <p role="alert" className="mt-1 text-[12px] text-danger">{error}</p>}
     </div>
   );
 }

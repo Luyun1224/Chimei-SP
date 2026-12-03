@@ -168,16 +168,33 @@ var SPHub = (() => {
     return n >= 0 ? String(n) : "";
   }
   var uniq = (a) => [...new Set(a)];
+  function cleanRehearsal(raw, keys) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const k of keys) {
+      const v = raw[k];
+      if (v === void 0 || v === null || v === "" || v === 0) continue;
+      const n = Number(v);
+      out[k] = Number.isInteger(n) && n >= 0 && n <= 24 * 60 ? n : NaN;
+      if (out[k] === 0) delete out[k];
+    }
+    return out;
+  }
   function validateSessionInput(raw) {
     const rawCases = Array.isArray(raw.cases) && raw.cases.length ? raw.cases : [{ topic: raw.topic || "", spIds: raw.spIds || [], newSpNames: raw.newSpNames || [] }];
-    const cases = rawCases.map((c) => ({
-      topic: clean(c.topic, MAX.text),
-      spIds: uniq((Array.isArray(c.spIds) ? c.spIds : []).map((x) => clean(x, 40)).filter(Boolean)),
-      newSpNames: uniq((Array.isArray(c.newSpNames) ? c.newSpNames : []).map((x) => clean(x, MAX.name)).filter(Boolean)),
-      seeking: Math.max(0, Math.min(50, Math.floor(Number(c.seeking) || 0))),
-      startTime: clean(c.startTime, 5),
-      endTime: clean(c.endTime, 5)
-    }));
+    const cases = rawCases.map((c) => {
+      const spIds = uniq((Array.isArray(c.spIds) ? c.spIds : []).map((x) => clean(x, 40)).filter(Boolean));
+      const newSpNames = uniq((Array.isArray(c.newSpNames) ? c.newSpNames : []).map((x) => clean(x, MAX.name)).filter(Boolean));
+      return {
+        topic: clean(c.topic, MAX.text),
+        spIds,
+        newSpNames,
+        seeking: Math.max(0, Math.min(50, Math.floor(Number(c.seeking) || 0))),
+        startTime: clean(c.startTime, 5),
+        endTime: clean(c.endTime, 5),
+        rehearsal: cleanRehearsal(c.rehearsal, [...spIds, ...newSpNames])
+      };
+    });
     const v = {
       date: clean(raw.date, 10),
       category: clean(raw.category, 40),
@@ -211,6 +228,7 @@ var SPHub = (() => {
       seen.add(c.topic);
       if (!c.spIds.length && !c.newSpNames.length && !c.seeking) e[`case${i}.sps`] = "請選擇或輸入 SP，或勾選「SP 尋找中」";
       if (c.spIds.length + c.newSpNames.length > 50) e[`case${i}.sps`] = "單一教案 SP 人數過多";
+      if (Object.values(c.rehearsal).some((m) => !Number.isFinite(m))) e[`case${i}.rehearsal`] = "共識演練時數需介於 0–24 小時";
       if (c.startTime || c.endTime) {
         const k = `case${i}.time`;
         if (!isValidTime(c.startTime) || !isValidTime(c.endTime)) e[k] = "請完整輸入此教案的演出開始與結束時間";
@@ -297,7 +315,8 @@ var SPHub = (() => {
     sameDayWarning: true,
     feeHourly: 500,
     feeHalf: 250,
-    feeThresholdMinutes: 15
+    feeThresholdMinutes: 15,
+    rehearsalHourly: 200
   };
   function sessionFingerprint(s2, a) {
     const pt = a ? plannedTimeOf(a, s2) : null;
@@ -412,7 +431,7 @@ var SPHub = (() => {
   }
 
   // shared/version.ts
-  var API_VERSION = 8;
+  var API_VERSION = 9;
 
   // server/service.ts
   var AUDIT_MAX = 45e3;
@@ -673,12 +692,15 @@ var SPHub = (() => {
           }
           const pairs = [];
           for (const c of v.cases) {
+            const rehearsal = /* @__PURE__ */ new Map();
+            for (const spId of c.spIds) if (c.rehearsal[spId]) rehearsal.set(spId, c.rehearsal[spId]);
+            for (const n of c.newSpNames) if (c.rehearsal[n]) rehearsal.set(resolved.get(n), c.rehearsal[n]);
             const ids2 = [...c.spIds, ...c.newSpNames.map((n) => resolved.get(n))];
-            for (const spId of new Set(ids2)) pairs.push({ topic: c.topic, spId });
+            for (const spId of new Set(ids2)) pairs.push({ topic: c.topic, spId, rehearsal: rehearsal.get(spId) || 0 });
           }
           const keyOf = (x) => `${x.spId}|${x.topic}`;
           const spMap = new Map(repo.all("sps").map((p) => [p.spId, p]));
-          const newAssignment = (sid, spId, topic) => ({
+          const newAssignment = (sid, spId, topic, rehearsal) => ({
             assignmentId: id("A"),
             sessionId: sid,
             spId,
@@ -689,6 +711,7 @@ var SPHub = (() => {
             actualEnd: "",
             approvedMinutes: null,
             minutesNote: "",
+            rehearsalMinutes: rehearsal,
             verifyStatus: "unverified",
             verifiedBy: "",
             verifiedAt: "",
@@ -699,10 +722,17 @@ var SPHub = (() => {
             version: 1
           });
           const fields = { date: v.date, category: v.category, unit: v.unit, topic: v.topic, checkinTime: v.checkinTime, startTime: v.startTime, endTime: v.endTime, location: v.location, note: v.note, seeking: v.seeking, caseTimes: v.caseTimes };
-          const auditCases = v.cases.map((c) => ({ topic: c.topic, sps: pairs.filter((p) => p.topic === c.topic).map((p) => {
-            var _a;
-            return (_a = spMap.get(p.spId)) == null ? void 0 : _a.name;
-          }) }));
+          const auditCases = v.cases.map((c) => {
+            const ps = pairs.filter((p) => p.topic === c.topic);
+            const rehearsal = ps.filter((p) => p.rehearsal).map((p) => {
+              var _a;
+              return `${(_a = spMap.get(p.spId)) == null ? void 0 : _a.name} ${p.rehearsal} 分鐘`;
+            });
+            return { topic: c.topic, sps: ps.map((p) => {
+              var _a;
+              return (_a = spMap.get(p.spId)) == null ? void 0 : _a.name;
+            }), ...rehearsal.length && { rehearsal } };
+          });
           const initialSync = calendarOn ? "pending" : "disabled";
           if (!sessionId) {
             const created = todo.map((d) => ({
@@ -725,7 +755,7 @@ var SPHub = (() => {
               version: 1
             }));
             repo.insert("sessions", created);
-            repo.insert("assignments", created.flatMap((s2) => pairs.map((p) => newAssignment(s2.sessionId, p.spId, p.topic))));
+            repo.insert("assignments", created.flatMap((s2) => pairs.map((p) => newAssignment(s2.sessionId, p.spId, p.topic, p.rehearsal))));
             for (const s2 of created)
               audit("session", s2.sessionId, "create", null, { ...s2, cases: auditCases }, [created.length > 1 ? `一次建立 ${created.length} 個日期` : "", ...warnings.map((w) => w.message)].filter(Boolean).join("；"));
             rememberOptions(v);
@@ -743,13 +773,21 @@ var SPHub = (() => {
           const locked = removed.filter((a) => a.verifyStatus === "verified");
           if (locked.length) throw new AppError("STATE", `${locked.map((a) => a.spNameSnapshot).join("、")} 已完成時數核定，請先在「演出核定」取消核定後再移除或更換教案`);
           for (const a of removed) repo.update("assignments", { ...a, isDeleted: true, updatedAt: now, updatedBy: actor, version: a.version + 1 });
-          for (const a of existing) if (!a.topic && wanted.has(existingKey(a))) repo.update("assignments", { ...a, topic: cur.topic, updatedAt: now, updatedBy: actor, version: a.version + 1 });
+          const pairOf = new Map(pairs.map((p) => [keyOf(p), p]));
+          for (const a of existing) {
+            const p = pairOf.get(existingKey(a));
+            if (!p) continue;
+            const patch = {};
+            if (!a.topic) patch.topic = cur.topic;
+            if ((a.rehearsalMinutes || 0) !== p.rehearsal) patch.rehearsalMinutes = p.rehearsal;
+            if (Object.keys(patch).length) repo.update("assignments", { ...a, ...patch, updatedAt: now, updatedBy: actor, version: a.version + 1 });
+          }
           const have = new Set(existing.map(existingKey));
-          const added = pairs.filter((p) => !have.has(keyOf(p))).map((p) => newAssignment(sessionId, p.spId, p.topic));
+          const added = pairs.filter((p) => !have.has(keyOf(p))).map((p) => newAssignment(sessionId, p.spId, p.topic, p.rehearsal));
           if (added.length) repo.insert("assignments", added);
           const next = { ...cur, ...fields, syncStatus: cur.calendarEventId || calendarOn ? "pending" : "disabled", updatedAt: now, updatedBy: actor, version: cur.version + 1 };
           repo.update("sessions", next);
-          audit("session", sessionId, "update", { ...cur, cases: existing.map((a) => ({ topic: topicOf(a, cur), sp: a.spNameSnapshot })) }, { ...next, cases: auditCases }, warnings.map((w) => w.message).join("；"));
+          audit("session", sessionId, "update", { ...cur, cases: existing.map((a) => ({ topic: topicOf(a, cur), sp: a.spNameSnapshot, ...a.rehearsalMinutes && { rehearsal: a.rehearsalMinutes } })) }, { ...next, cases: auditCases }, warnings.map((w) => w.message).join("；"));
           rememberOptions(v);
           return { sessions: [next], warnings };
         });
@@ -1200,6 +1238,7 @@ var SPHub = (() => {
         s("actualEnd", "實際結束"),
         { key: "approvedMinutes", type: "nullable-number", label: "核定分鐘數" },
         s("minutesNote", "時數備註"),
+        { key: "rehearsalMinutes", type: "number", label: "共識演練分鐘數" },
         s("verifyStatus", "核定狀態", ENUMS.verifyStatus),
         s("verifiedBy", "核定人員"),
         s("verifiedAt", "核定時間"),
@@ -1260,7 +1299,8 @@ var SPHub = (() => {
     sameDayWarning: "同一SP同日多場提醒",
     feeHourly: "演出費（每小時）",
     feeHalf: "演出費（未滿 1 小時超過門檻加計）",
-    feeThresholdMinutes: "演出費加計門檻（分鐘）"
+    feeThresholdMinutes: "演出費加計門檻（分鐘）",
+    rehearsalHourly: "共識演練費（每小時）"
   };
   var BOOL_TRUE = ["TRUE", "true", "是", "Y", "1"];
   function colIndex(header, c) {

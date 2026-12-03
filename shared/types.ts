@@ -93,6 +93,8 @@ export interface Assignment {
   /** 核定演出分鐘數；未核定為 null */
   approvedMinutes: number | null;
   minutesNote: string;
+  /** 共識演練分鐘數（演出前與單位的共識演練，另計共識演練費）；0 或空白表示沒有 */
+  rehearsalMinutes?: number;
   verifyStatus: VerifyStatus;
   verifiedBy: string;
   verifiedAt: string;
@@ -152,6 +154,8 @@ export interface Settings {
   feeHalf: number;
   /** 演出費：加計門檻（分鐘），超過此分鐘數才加計 feeHalf */
   feeThresholdMinutes: number;
+  /** 共識演練費：每小時金額（依時數按比例計算） */
+  rehearsalHourly: number;
 }
 
 export interface CurrentUser {
@@ -206,6 +210,8 @@ export interface CaseInput {
   /** 此教案自己的演出時段；空白表示沿用整場的演出開始／結束時間 */
   startTime?: string;
   endTime?: string;
+  /** 共識演練分鐘數：key 為 spId，或直接輸入的新 SP 姓名（newSpNames）；沒有列出者為 0 */
+  rehearsal?: Record<string, number>;
 }
 
 export interface SessionInput {

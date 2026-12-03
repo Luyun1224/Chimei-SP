@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   feeHourly: 500,
   feeHalf: 250,
   feeThresholdMinutes: 15,
+  rehearsalHourly: 200,
 };
 
 export const PLACEHOLDERS = [
