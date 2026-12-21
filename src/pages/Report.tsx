@@ -83,7 +83,7 @@ export default function Report({ route }: { route: Route }) {
         </div>
       </section>
       <footer className="mt-12 border-t border-line pt-4 text-[11px] text-ink-3">
-        名詞定義：場次＝至少一名 SP 核定出席之已完成演出；人次＝SP 核定出席筆數；人時＝核定演出分鐘數加總 ÷ 60；報到準備時間、缺席及取消均不計入。資料來源：SP Performance Hub（Google Sheets）。
+        名詞定義：場次＝至少一名 SP 核定出席之已完成演出（同一天、同一單位之多筆申請合計為 1 場）；人次＝SP 核定出席筆數；人時＝核定演出分鐘數加總 ÷ 60；報到準備時間、缺席及取消均不計入。資料來源：SP Performance Hub（Google Sheets）。
       </footer>
     </div>
   );

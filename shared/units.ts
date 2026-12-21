@@ -11,7 +11,7 @@
  */
 import type { Assignment, Session } from './types';
 import { daysBetween, monthOf, yearOf } from './time';
-import { categoryOf, isCountable, topicOf } from './stats';
+import { categoryOf, eventKey, isCountable, topicOf } from './stats';
 
 export interface UnitScope {
   /** 未指定 = 全部年度 */
@@ -182,17 +182,19 @@ export function computeUnitDetail(
     yearly.set(y, r);
   }
 
-  const topics = new Map<string, number>(), cats = new Map<string, number>();
+  // 場次：同一天、同一單位的多筆排程算同一場
+  const topics = new Map<string, Set<string>>(), cats = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, k: string, ev: string) => m.set(k, (m.get(k) || new Set<string>()).add(ev));
   for (const s of list) {
     if (s.status === 'cancelled') continue;
+    const ev = eventKey(s);
     const ts = new Set((live.get(s.sessionId) || []).map((a) => topicOf(a, s)).filter(Boolean));
     if (!ts.size && s.topic) ts.add(s.topic);
-    for (const t of ts) topics.set(t, (topics.get(t) || 0) + 1);
-    const c = categoryOf(s);
-    cats.set(c, (cats.get(c) || 0) + 1);
+    for (const t of ts) add(topics, t, ev);
+    add(cats, categoryOf(s), ev);
   }
-  const rows = (m: Map<string, number>) =>
-    [...m.entries()].map(([k, n]) => ({ key: k, label: k, sessions: n })).sort((a, b) => b.sessions - a.sessions || a.label.localeCompare(b.label, 'zh-Hant'));
+  const rows = (m: Map<string, Set<string>>) =>
+    [...m.entries()].map(([k, n]) => ({ key: k, label: k, sessions: n.size })).sort((a, b) => b.sessions - a.sessions || a.label.localeCompare(b.label, 'zh-Hant'));
 
   return {
     ...row,

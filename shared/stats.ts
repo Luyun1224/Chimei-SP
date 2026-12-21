@@ -1,6 +1,7 @@
 /**
  * 統計：嚴格區分
- *  - 場次（session）：至少一名 SP 已出席且核定的「已完成」排程數
+ *  - 場次（session）：至少一名 SP 已出席且核定的「已完成」演出；
+ *    同一天、同一申請單位的多筆排程視為同一場（見 eventKey）
  *  - 人次（person-time）：已出席且核定的 assignment 筆數
  *  - 人時（person-minutes）：上述 assignment 的核定分鐘數加總
  *  - SP 人數：有核定紀錄的不重複 SP
@@ -56,6 +57,14 @@ export function topicOf(a: { topic?: string }, s: { topic: string } | undefined)
   return a.topic || s?.topic || '';
 }
 
+/**
+ * 場次的識別：同一天、同一申請單位的排程算同一場。
+ * 單位常把同一場活動拆成多筆申請（例如影片拍攝分多筆），統計場次時合併計算。
+ */
+export function eventKey(s: { date: string; unit: string }): string {
+  return `${s.date}|${(s.unit || '').trim()}`;
+}
+
 export function isCountable(a: Assignment, s: Session | undefined): boolean {
   return (
     !!s &&
@@ -77,13 +86,13 @@ export function needsVerification(a: Assignment, s: Session | undefined): boolea
   return !!s && !s.isDeleted && !a.isDeleted && s.status === 'completed' && a.verifyStatus !== 'verified';
 }
 
-function inc(m: Map<string, Row>, key: string, label: string, sessionId: string, minutes: number, seen: Map<string, Set<string>>) {
+function inc(m: Map<string, Row>, key: string, label: string, eventId: string, minutes: number, seen: Map<string, Set<string>>) {
   const r = m.get(key) || { key, label, sessions: 0, personTimes: 0, minutes: 0 };
   r.personTimes += 1;
   r.minutes += minutes;
   const set = seen.get(key) || new Set<string>();
-  if (!set.has(sessionId)) {
-    set.add(sessionId);
+  if (!set.has(eventId)) {
+    set.add(eventId);
     r.sessions += 1;
   }
   seen.set(key, set);
@@ -122,18 +131,19 @@ export function computeStats(
     const m = a.approvedMinutes as number;
     personTimes++;
     minutes += m;
-    sessionSet.add(s.sessionId);
+    const ev = eventKey(s);
+    sessionSet.add(ev);
     const mi = monthOf(s.date) - 1;
     monthly[mi].personTimes++;
     monthly[mi].minutes += m;
-    if (!monthSeen[mi].has(s.sessionId)) {
-      monthSeen[mi].add(s.sessionId);
+    if (!monthSeen[mi].has(ev)) {
+      monthSeen[mi].add(ev);
       monthly[mi].sessions++;
     }
-    inc(bySp, a.spId, spMap.get(a.spId)?.name || a.spNameSnapshot, s.sessionId, m, seenSp);
-    inc(byUnit, s.unit, s.unit, s.sessionId, m, seenUnit);
-    inc(byTopic, topicOf(a, s), topicOf(a, s), s.sessionId, m, seenTopic);
-    inc(byCategory, categoryOf(s), categoryOf(s), s.sessionId, m, seenCat);
+    inc(bySp, a.spId, spMap.get(a.spId)?.name || a.spNameSnapshot, ev, m, seenSp);
+    inc(byUnit, s.unit, s.unit, ev, m, seenUnit);
+    inc(byTopic, topicOf(a, s), topicOf(a, s), ev, m, seenTopic);
+    inc(byCategory, categoryOf(s), categoryOf(s), ev, m, seenCat);
   }
 
   const statusCounts: Record<SessionStatus, number> = { scheduled: 0, completed: 0, cancelled: 0 };
@@ -247,13 +257,13 @@ export function computeProfile(
     yr.personTimes++;
     yearly.set(y, yr);
     if (y === year) {
-      yearSessions.add(s.sessionId);
+      yearSessions.add(eventKey(s));
       yearPT++;
       yearMin += m;
       monthly[monthOf(s.date) - 1].minutes += m;
       monthly[monthOf(s.date) - 1].personTimes++;
-      inc(byTopic, topicOf(a, s), topicOf(a, s), s.sessionId, m, seenT);
-      inc(byUnit, s.unit, s.unit, s.sessionId, m, seenU);
+      inc(byTopic, topicOf(a, s), topicOf(a, s), eventKey(s), m, seenT);
+      inc(byUnit, s.unit, s.unit, eventKey(s), m, seenU);
     }
   }
   return {

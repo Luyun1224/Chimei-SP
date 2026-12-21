@@ -77,3 +77,26 @@ describe('科部申請統計', () => {
     expect(unitMatches('護理部', '')).toBe(true);
   });
 });
+
+describe('場次：同一天、同一單位的多筆排程算同一場', () => {
+  it('影片拍攝同一天分 5 筆申請 → 1 場；人次、人時照實加總', async () => {
+    const { computeStats, computeProfile } = await import('../shared/stats');
+    const film = [1, 2, 3, 4, 5].map((i) => sess('2026-04-01', '教學部', { category: '影片拍攝', topic: `影片${i}` }));
+    const other = sess('2026-04-01', '護理部', { category: '影片拍攝' });
+    const nextDay = sess('2026-04-02', '教學部', { category: '影片拍攝' });
+    const sessions = [...film, other, nextDay];
+    const assignments = [...film.map((s) => asg(s)), asg(film[0], { spId: 'P2' }), asg(other), asg(nextDay)];
+    const st = computeStats({ sessions, assignments, sps: [] }, { year: 2026 }, TODAY);
+    expect(st.sessions).toBe(3); // 教學部 4/1、護理部 4/1、教學部 4/2
+    expect(st.personTimes).toBe(8);
+    expect(st.minutes).toBe(8 * 120);
+    expect(st.monthly[3].sessions).toBe(3);
+    expect(st.byCategory.find((r) => r.key === '影片拍攝')?.sessions).toBe(3);
+    expect(st.byUnit.find((r) => r.key === '教學部')?.sessions).toBe(2);
+    expect(st.bySp.find((r) => r.key === 'P1')?.sessions).toBe(3);
+    expect(computeProfile({ sessions, assignments }, 'P1', 2026).yearSessions).toBe(3);
+
+    const det = computeUnitDetail({ sessions, assignments }, '教學部', { year: 2026 }, TODAY);
+    expect(det.byCategory).toEqual([{ key: '影片拍攝', label: '影片拍攝', sessions: 2 }]);
+  });
+});
