@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, ArrowUpRight, BarChart3, BellRing, CalendarDays, ClipboardCheck, Copy, Plus, Sparkles, Tag } from 'lucide-react';
 import { useCanEdit, useSnap, spName } from '../lib/store';
-import { categoryOf, computeOverview, isCountable, needsVerification } from '../../shared/stats';
+import { categoryOf, computeOverview, eventKey, isCountable, needsVerification } from '../../shared/stats';
 import { addDays, fmtDate, fmtDateShort, fmtHours, weekdayLabel } from '../../shared/time';
 import { UNCATEGORIZED, categoryOptions, notifyState, renderSummary } from '../../shared/template';
 import { copyText } from '../lib/csv';
@@ -32,13 +32,22 @@ export default function Overview() {
   /** 本年度各演出類型：已完成（核定）場次，與尚未完成核定的預定場次 */
   const byCategory = useMemo(() => {
     const year = today.slice(0, 4);
-    const done = new Map<string, number>(), planned = new Map<string, number>();
+    // 同一天、同一單位的多筆排程算同一場：該場只要有一筆已核定就算已完成
+    const events = new Map<string, Map<string, boolean>>();
     for (const s of snap.sessions) {
       if (s.isDeleted || s.status === 'cancelled' || !s.date.startsWith(year)) continue;
       const k = categoryOf(s);
       const counted = (d.bySession.get(s.sessionId) || []).some((a) => isCountable(a, s));
-      const m = counted ? done : planned;
-      m.set(k, (m.get(k) || 0) + 1);
+      const ev = events.get(k) || new Map<string, boolean>();
+      ev.set(eventKey(s), ev.get(eventKey(s)) || counted);
+      events.set(k, ev);
+    }
+    const done = new Map<string, number>(), planned = new Map<string, number>();
+    for (const [k, ev] of events) {
+      for (const counted of ev.values()) {
+        const m = counted ? done : planned;
+        m.set(k, (m.get(k) || 0) + 1);
+      }
     }
     const keys = [...new Set([...categoryOptions(snap.settings.categories), ...done.keys(), ...planned.keys()])]
       .sort((a, b) => (a === UNCATEGORIZED ? 1 : 0) - (b === UNCATEGORIZED ? 1 : 0));

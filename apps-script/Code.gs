@@ -333,19 +333,22 @@ var SPHub = (() => {
   function topicOf(a, s2) {
     return a.topic || (s2 == null ? void 0 : s2.topic) || "";
   }
+  function eventKey(s2) {
+    return `${s2.date}|${(s2.unit || "").trim()}`;
+  }
   function isCountable(a, s2) {
     return !!s2 && !a.isDeleted && !s2.isDeleted && s2.status === "completed" && a.verifyStatus === "verified" && a.attendance === "present" && typeof a.approvedMinutes === "number";
   }
   function needsVerification(a, s2) {
     return !!s2 && !s2.isDeleted && !a.isDeleted && s2.status === "completed" && a.verifyStatus !== "verified";
   }
-  function inc(m, key, label, sessionId, minutes, seen) {
+  function inc(m, key, label, eventId, minutes, seen) {
     const r = m.get(key) || { key, label, sessions: 0, personTimes: 0, minutes: 0 };
     r.personTimes += 1;
     r.minutes += minutes;
     const set = seen.get(key) || /* @__PURE__ */ new Set();
-    if (!set.has(sessionId)) {
-      set.add(sessionId);
+    if (!set.has(eventId)) {
+      set.add(eventId);
       r.sessions += 1;
     }
     seen.set(key, set);
@@ -373,18 +376,19 @@ var SPHub = (() => {
       const m = a.approvedMinutes;
       personTimes++;
       minutes += m;
-      sessionSet.add(s2.sessionId);
+      const ev = eventKey(s2);
+      sessionSet.add(ev);
       const mi = monthOf(s2.date) - 1;
       monthly[mi].personTimes++;
       monthly[mi].minutes += m;
-      if (!monthSeen[mi].has(s2.sessionId)) {
-        monthSeen[mi].add(s2.sessionId);
+      if (!monthSeen[mi].has(ev)) {
+        monthSeen[mi].add(ev);
         monthly[mi].sessions++;
       }
-      inc(bySp, a.spId, ((_a = spMap.get(a.spId)) == null ? void 0 : _a.name) || a.spNameSnapshot, s2.sessionId, m, seenSp);
-      inc(byUnit, s2.unit, s2.unit, s2.sessionId, m, seenUnit);
-      inc(byTopic, topicOf(a, s2), topicOf(a, s2), s2.sessionId, m, seenTopic);
-      inc(byCategory, categoryOf(s2), categoryOf(s2), s2.sessionId, m, seenCat);
+      inc(bySp, a.spId, ((_a = spMap.get(a.spId)) == null ? void 0 : _a.name) || a.spNameSnapshot, ev, m, seenSp);
+      inc(byUnit, s2.unit, s2.unit, ev, m, seenUnit);
+      inc(byTopic, topicOf(a, s2), topicOf(a, s2), ev, m, seenTopic);
+      inc(byCategory, categoryOf(s2), categoryOf(s2), ev, m, seenCat);
     }
     const statusCounts = { scheduled: 0, completed: 0, cancelled: 0 };
     let awaitingCompletion = 0;

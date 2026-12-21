@@ -79,7 +79,7 @@ export default function Analytics({ route }: { route: Route }) {
         no="07"
         en="Analytics"
         title="年度成果分析"
-        desc="所有成果數字只採計「已完成」且「已核定出席」的紀錄。場次＝至少一位 SP 核定出席的演出；人次＝SP 出席筆數；人時＝核定時數加總；SP 人數＝不重複 SP。"
+        desc="所有成果數字只採計「已完成」且「已核定出席」的紀錄。場次＝至少一位 SP 核定出席的演出（同一天、同一單位的多筆申請算 1 場）；人次＝SP 出席筆數；人時＝核定時數加總；SP 人數＝不重複 SP。"
         actions={<>
           <Button icon={<Download className="size-4" />} onClick={exportAll}>匯出 SP 統計</Button>
           <Button icon={<Printer className="size-4" />} variant="primary" onClick={() => navigate('/report', { year: f.year })}>年度成果報告</Button>
