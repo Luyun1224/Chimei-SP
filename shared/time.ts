@@ -15,6 +15,37 @@ export function isValidDate(s: string): boolean {
 }
 export const isValidTime = (s: string) => TIME_RE.test(s);
 
+/**
+ * 把手動輸入的時間整理成 'HH:mm'（24 小時制）；看不懂時回傳 null。
+ * 可接受：13:30、13：30、13.30、1330、930、9:30、13（整點）、下午1:30、上午 9 點、9點半、1:30pm、中午12。
+ */
+export function parseTimeInput(raw: string): string | null {
+  let s = (raw || '').trim().toLowerCase().replace(/\s+/g, '').replace(/[：.．]/g, ':').replace(/點半$/, ':30').replace(/點/g, ':').replace(/分$/, '');
+  if (!s) return null;
+  let pm = false, am = false;
+  const prefix = s.match(/^(上午|早上|凌晨|下午|晚上|傍晚|中午|am|pm)/);
+  const suffix = s.match(/(am|pm)$/);
+  const mark = prefix?.[1] ?? suffix?.[1];
+  if (prefix) s = s.slice(prefix[1].length);
+  else if (suffix) s = s.slice(0, -suffix[1].length);
+  if (mark) {
+    if (/^(下午|晚上|傍晚|中午|pm)$/.test(mark)) pm = true;
+    else am = true;
+  }
+  s = s.replace(/:$/, '');
+  let h: number, m: number;
+  let mm: RegExpMatchArray | null;
+  if ((mm = s.match(/^(\d{1,2}):(\d{2})$/))) { h = +mm[1]; m = +mm[2]; }
+  else if ((mm = s.match(/^(\d{1,2})(\d{2})$/))) { h = +mm[1]; m = +mm[2]; }
+  else if ((mm = s.match(/^(\d{1,2})$/))) { h = +mm[1]; m = 0; }
+  else return null;
+  // 標了上午／下午時以 12 小時制換算；寫成 24 小時制（下午 13:30）也接受
+  if (pm && h >= 1 && h < 12) h += 12;
+  if (am && h === 12) h = 0;
+  if (h > 23 || m > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function toMinutes(t: string): number {
   const [h, m] = t.split(':').map(Number);
   return h * 60 + m;

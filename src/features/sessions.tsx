@@ -14,7 +14,7 @@ import { useCanEdit, useData, spName } from '../lib/store';
 import { ApiCallError, call, newRequestId } from '../lib/api';
 import { navigate } from '../lib/router';
 import { Drawer, Modal, useConfirm, useToast } from '../components/overlay';
-import { ATTENDANCE, Badge, Button, Field, IconButton, NotifyBadge, SessionBadge, SyncBadge, cx } from '../components/ui';
+import { ATTENDANCE, Badge, Button, Field, IconButton, NotifyBadge, SessionBadge, SyncBadge, TimeInput, cx } from '../components/ui';
 import { Combo, SpPicker, isNewSp, NEW_SP_PREFIX } from '../components/pickers';
 
 /** 新增排程的預填：date 預設日期；copyFrom 從既有排程複製時間、地點、教案與 SP */
@@ -319,15 +319,15 @@ function SessionFormDrawer({ view, onClose, onSaved }: { view: { kind: 'new'; pr
           </Field>
           <div className="col-span-2 grid grid-cols-3 gap-3 rounded-[16px] bg-mist/60 p-3">
             <Field label="報到時間" required error={errors.checkinTime}>
-              <input type="time" className={cx('field', errors.checkinTime && 'field-error')} value={form.checkinTime} onChange={(e) => set('checkinTime', e.target.value)} />
+              <TimeInput ariaLabel="報到時間" invalid={!!errors.checkinTime} value={form.checkinTime} onChange={(v) => set('checkinTime', v)} />
             </Field>
             <Field label="演出開始" required error={errors.startTime}>
-              <input type="time" className={cx('field', errors.startTime && 'field-error')} value={form.startTime} onChange={(e) => set('startTime', e.target.value)} />
+              <TimeInput ariaLabel="演出開始" invalid={!!errors.startTime} value={form.startTime} onChange={(v) => set('startTime', v)} />
             </Field>
             <Field label="演出結束" required error={errors.endTime}>
-              <input type="time" className={cx('field', errors.endTime && 'field-error')} value={form.endTime} onChange={(e) => set('endTime', e.target.value)} />
+              <TimeInput ariaLabel="演出結束" invalid={!!errors.endTime} value={form.endTime} onChange={(v) => set('endTime', v)} />
             </Field>
-            <p className="col-span-3 text-[12px] text-ink-3">報到時間與演出時間分開記錄；報到後準備時間不計入核定演出時數。若各教案演出時間不同，可在下方教案中按「分段設定」。</p>
+            <p className="col-span-3 text-[12px] text-ink-3">時間可直接輸入（例：1330、13:30、下午1:30），以 24 小時制記錄。報到時間與演出時間分開記錄；報到後準備時間不計入核定演出時數。若各教案演出時間不同，可在下方教案中按「分段設定」。</p>
           </div>
 
           <section className="col-span-2">
@@ -855,9 +855,9 @@ function CaseTimeRow({ index, row, sessionStart, sessionEnd, minutes, error, onC
         <div className="flex flex-wrap items-center gap-2 text-ink-2">
           <Clock className="size-3.5 text-gold-600" />
           <span className="font-medium text-ink">此教案演出</span>
-          <input type="time" aria-label={`第 ${index + 1} 個教案演出開始`} className={cx('field !h-9 !w-[130px]', error && 'field-error')} value={row.start} onChange={(e) => onChange(e.target.value, row.end)} />
+          <TimeInput ariaLabel={`第 ${index + 1} 個教案演出開始`} className="!h-9 !w-[100px]" invalid={!!error} value={row.start} onChange={(v) => onChange(v, row.end)} />
           <span>–</span>
-          <input type="time" aria-label={`第 ${index + 1} 個教案演出結束`} className={cx('field !h-9 !w-[130px]', error && 'field-error')} value={row.end} onChange={(e) => onChange(row.start, e.target.value)} />
+          <TimeInput ariaLabel={`第 ${index + 1} 個教案演出結束`} className="!h-9 !w-[100px]" invalid={!!error} value={row.end} onChange={(v) => onChange(row.start, v)} />
           {minutes > 0 && <span className="num text-ink">{fmtDuration(minutes)}</span>}
           <button type="button" className="ml-auto rounded-full px-2.5 py-1 text-[12px] text-ink-3 hover:bg-white hover:text-ink" onClick={() => onChange('', '')}>
             恢復同整場
