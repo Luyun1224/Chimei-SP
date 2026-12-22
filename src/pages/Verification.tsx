@@ -9,7 +9,7 @@ import { useSnap, spName } from '../lib/store';
 import { navigate, type Route } from '../lib/router';
 import { useSessionUI } from '../features/sessions';
 import { useConfirm, useToast } from '../components/overlay';
-import { ATTENDANCE, Badge, Button, Card, Empty, PageHeader, SessionBadge, Segmented, cx } from '../components/ui';
+import { ATTENDANCE, Badge, Button, Card, Empty, PageHeader, SessionBadge, Segmented, TimeInput, cx } from '../components/ui';
 
 type Tab = 'pending' | 'verified' | 'all';
 
@@ -225,8 +225,8 @@ function AssignmentRow({ a, s }: { a: Assignment; s: Session }) {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-[140px_140px_110px_1fr_auto]">
-            <label className="text-[12px] text-ink-3">實際開始<input type="time" disabled={att !== 'present'} className="field mt-1" value={start} onChange={(e) => setStart(e.target.value)} /></label>
-            <label className="text-[12px] text-ink-3">實際結束<input type="time" disabled={att !== 'present'} className="field mt-1" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+            <label className="text-[12px] text-ink-3">實際開始<TimeInput ariaLabel="實際開始" disabled={att !== 'present'} className="mt-1" value={start} onChange={setStart} /></label>
+            <label className="text-[12px] text-ink-3">實際結束<TimeInput ariaLabel="實際結束" disabled={att !== 'present'} className="mt-1" value={end} onChange={setEnd} /></label>
             <label className="text-[12px] text-ink-3">核定分鐘<input type="number" min={0} max={1440} step={1} disabled={att !== 'present'} className="field num mt-1" value={att === 'present' ? minutes : '0'} onChange={(e) => { setTouchedMin(true); setMinutes(e.target.value); }} /></label>
             <label className="col-span-2 text-[12px] text-ink-3 sm:col-span-1">時數備註<input className="field mt-1" value={note} onChange={(e) => setNote(e.target.value)} placeholder="選填" /></label>
             <div className="col-span-2 flex items-end gap-1 sm:col-span-1">

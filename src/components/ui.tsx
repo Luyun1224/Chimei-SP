@@ -1,8 +1,9 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, CheckCircle2, CircleDashed, CloudOff, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import type { Attendance, SessionStatus, SpStatus, SyncStatus } from '../../shared/types';
 import type { NotifyState } from '../../shared/template';
+import { parseTimeInput } from '../../shared/time';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -116,6 +117,52 @@ export function NotifyBadge({ state }: { state: NotifyState }) {
   if (state === 'notified') return <Badge tone="ok"><CheckCircle2 className="size-3.5" />已通知（人工標記）</Badge>;
   if (state === 'needs_renotify') return <Badge tone="warn"><RefreshCw className="size-3.5" />排程已異動，請確認</Badge>;
   return <Badge tone="neutral"><CircleDashed className="size-3.5" />尚未通知</Badge>;
+}
+
+/**
+ * 時間欄位：可直接鍵入（1330、13:30、9:30、下午1:30…），離開欄位時整理成 24 小時制 HH:mm。
+ * 取代瀏覽器原生 time 欄位：部分系統語系會變成上午／下午滾輪，無法順手輸入。
+ */
+export function TimeInput({ value, onChange, className, invalid, disabled, ariaLabel, placeholder = '例：13:30' }: {
+  value: string; onChange: (v: string) => void; className?: string; invalid?: boolean; disabled?: boolean; ariaLabel?: string; placeholder?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [bad, setBad] = useState(false);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) { setDraft(value); setBad(false); }
+  }, [value]);
+  const commit = (text: string) => {
+    if (!text.trim()) { setBad(false); if (value) onChange(''); return; }
+    const t = parseTimeInput(text);
+    if (t) { setDraft(t); setBad(false); if (t !== value) onChange(t); }
+    else { setBad(true); onChange(text.trim()); }
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      aria-label={ariaLabel}
+      aria-invalid={invalid || bad || undefined}
+      title="可直接輸入，例如 1330、13:30、9:30、下午1:30"
+      placeholder={placeholder}
+      disabled={disabled}
+      className={cx('field num', (invalid || bad) && 'field-error', className)}
+      value={draft}
+      onFocus={(e) => { focused.current = true; e.currentTarget.select(); }}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        setBad(false);
+        // 已是完整時間（13:30 或 1330）就先帶入，計算時數與檢查不必等離開欄位
+        const full = /^\s*\d{1,2}[:：.]\d{2}\s*$|^\s*\d{4}\s*$/.test(text) ? parseTimeInput(text) : null;
+        if (full && full !== value) onChange(full);
+      }}
+      onBlur={(e) => { focused.current = false; commit(e.target.value); }}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(e.currentTarget.value); } }}
+    />
+  );
 }
 
 export function Field({ label, error, hint, children, className, required }: { label: string; error?: string; hint?: ReactNode; children: ReactNode; className?: string; required?: boolean }) {
